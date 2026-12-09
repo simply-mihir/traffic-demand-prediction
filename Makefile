@@ -1,34 +1,54 @@
-.PHONY: install train ensemble test lint clean all
+.PHONY: install train artifacts ensemble app api benchmark test lint clean all help
+
+PYTHON ?= python
 
 all: install train
 
 install:
-	pip install -r requirements.txt
+	pip install -e ".[boosting,app,api,dev]"
 
 train:
-	python src/solution.py
+	$(PYTHON) src/solution.py
+
+artifacts:
+	$(PYTHON) src/export_artifacts.py
 
 ensemble:
 	jupyter nbconvert --to notebook --execute notebooks/02_stacked_ensemble.ipynb --output 02_stacked_ensemble.ipynb
 
+app:
+	streamlit run app/streamlit_app.py
+
+api:
+	uvicorn src.api:app --reload --port 8000
+
+benchmark:
+	$(PYTHON) src/benchmark.py
+
 test:
-	python tests/make_synth_and_check.py
+	pytest -v
+	$(PYTHON) tests/make_synth_and_check.py
 
 lint:
-	ruff check src/ tests/
-	mypy src/ --ignore-missing-imports
+	ruff check src/ app/ tests/
+	ruff format --check src/ app/ tests/
+	mypy src/ app/streamlit_app.py tests/
 
 clean:
 	rm -f submission.csv
-	rm -rf .pytest_cache .mypy_cache .ruff_cache
+	rm -rf .pytest_cache .mypy_cache .ruff_cache build/ *.egg-info
 	find . -name "__pycache__" -type d -exec rm -rf {} +
 	find . -name "*.pyc" -delete
 
 help:
 	@echo "Available targets:"
-	@echo "  install   - Install dependencies"
-	@echo "  train     - Run single-model pipeline → submission.csv"
-	@echo "  ensemble  - Run the stacked-ensemble notebook"
-	@echo "  test      - Run CI smoke test on synthetic data"
-	@echo "  lint      - Run ruff + mypy"
-	@echo "  clean     - Remove generated files"
+	@echo "  install    - Install package with ML, API, dashboard, and dev extras"
+	@echo "  train      - Run end-to-end GBDT pipeline -> submission.csv"
+	@echo "  artifacts  - Train point/quantile models & export live serving artifacts"
+	@echo "  ensemble   - Execute 5-model Ridge stacked-ensemble notebook"
+	@echo "  app        - Launch Streamlit live telemetry dashboard (:8501)"
+	@echo "  api        - Launch FastAPI inference microservice (:8000)"
+	@echo "  benchmark  - Run p50/p95/p99 CPU latency & throughput benchmark"
+	@echo "  test       - Run pytest suite + isolated synthetic smoke test"
+	@echo "  lint       - Run ruff check, ruff format --check, and mypy"
+	@echo "  clean      - Remove generated submission and tool caches (preserves data/)"
