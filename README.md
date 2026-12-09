@@ -63,6 +63,8 @@ make api                      # serves the console at http://127.0.0.1:8000/cons
 make app                      # Streamlit dashboard at http://localhost:8501
 ```
 
+The console is also published to GitHub Pages at <https://simply-mihir.github.io/traffic-demand-prediction/>. Pages is static, so it needs a hosted API: set `window.CORRIDOR_API` in `web/config.js` (or open the page with `?api=https://your-api-host`) and set `CORS_ORIGINS` on the API if you use a different origin.
+
 Cross-links default to the local ports above. For hosted deployments set `STREAMLIT_URL` on the API service and `WEB_CONSOLE_URL` on the Streamlit app.
 
 *(Privacy-safe serving: `app/artifacts/` stores only fitted encoders, compressed trees, and aggregated location metadata — zero raw competition rows are exposed.)*
