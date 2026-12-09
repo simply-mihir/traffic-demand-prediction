@@ -22,6 +22,10 @@ if str(_ROOT) not in sys.path:
 
 from src.inference import TrafficDemandPredictor  # noqa: E402
 
+REPO_URL = "https://github.com/simply-mihir/traffic-demand-prediction"
+# The sibling web console is served by the FastAPI service (make api, then /console/).
+WEB_CONSOLE_URL = os.environ.get("WEB_CONSOLE_URL", "http://localhost:8000/console/")
+
 st.set_page_config(
     page_title="Urban Traffic Demand Telemetry",
     page_icon="◈",
@@ -300,6 +304,25 @@ CSS = """
         text-decoration: none;
     }
     .sb-link:hover { text-decoration: underline; }
+    .repo-link {
+        position: fixed;
+        top: 0.9rem;
+        right: 1.4rem;
+        z-index: 100;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 7px 14px;
+        border-radius: 8px;
+        border: 1px solid var(--border-subtle);
+        background: var(--bg-panel);
+        color: var(--text-primary) !important;
+        font-size: 0.8rem;
+        font-weight: 600;
+        text-decoration: none;
+        transition: border-color 0.2s ease;
+    }
+    .repo-link:hover { border-color: var(--border-accent); }
     .console-link {
         display: inline-flex;
         align-items: center;
@@ -331,11 +354,10 @@ CSS = """
 </style>
 """
 st.markdown(CSS, unsafe_allow_html=True)
-
-
-REPO_URL = "https://github.com/simply-mihir/traffic-demand-prediction"
-# The sibling web console is served by the FastAPI service (make api, then /console/).
-WEB_CONSOLE_URL = os.environ.get("WEB_CONSOLE_URL", "http://localhost:8000/console/")
+st.markdown(
+    f'<a class="repo-link" href="{REPO_URL}" target="_blank" rel="noopener">GitHub repository ↗</a>',
+    unsafe_allow_html=True,
+)
 
 
 @st.cache_resource
@@ -502,8 +524,7 @@ with st.sidebar:
     )
 
     st.markdown(
-        f'<a class="sb-link" href="{WEB_CONSOLE_URL}" target="_blank" rel="noopener">Open web console ↗</a><br/>'
-        f'<a class="sb-link" href="{REPO_URL}" target="_blank" rel="noopener">View on GitHub ↗</a>',
+        f'<a class="sb-link" href="{WEB_CONSOLE_URL}" target="_blank" rel="noopener">Open web console ↗</a>',
         unsafe_allow_html=True,
     )
 
@@ -1090,7 +1111,6 @@ st.markdown(
     f"""
     <div class="footer-note">
         <span>Traffic Demand Prediction v{meta["model_version"]} · Spatio-Temporal GBDT + Conformal CQR + TreeSHAP</span>
-        <a href="{REPO_URL}" target="_blank" rel="noopener" style="color: var(--accent-bright)">GitHub repository ↗</a>
         <span>Privacy-safe serving: fitted encoders &amp; compressed trees only (zero raw competition rows exposed)</span>
     </div>
     """,
