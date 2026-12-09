@@ -7,36 +7,27 @@ Thanks for your interest in contributing!
 ```bash
 git clone https://github.com/simply-mihir/traffic-demand-prediction.git
 cd traffic-demand-prediction
-pip install -r requirements.txt
-pip install pre-commit && pre-commit install   # optional: auto-format on commit
-make test                                       # verify everything works
+pip install -e ".[boosting,app,api,dev]"
+pre-commit install
+make lint && make test
 ```
 
 ## Development workflow
 
 1. **Fork** the repo and create a feature branch: `git checkout -b feat/my-improvement`
-2. Place `train.csv`, `test.csv`, `sample_submission.csv` in `data/` (git-ignored).
-3. Make your changes — code in `src/`, notebooks in `notebooks/`.
-4. Run `make test` to verify the pipeline still works.
-5. Run `make lint` to check code style (requires `ruff` and `mypy`).
+2. Place `train.csv`, `test.csv`, `sample_submission.csv` in `data/` (git-ignored and never modified by `make test` or `make clean`).
+3. Make your changes in `src/`, `app/`, or `tests/`.
+4. Run `make lint` (`ruff check`, `ruff format --check`, `mypy`).
+5. Run `make test` (`pytest` unit/property/API/UI suite + isolated synthetic smoke test).
 6. Commit, push, and open a **Pull Request**.
 
-## Code style
+## Project modules
 
-- Python 3.9+, type hints encouraged.
-- Formatting: `ruff format` (runs automatically via pre-commit).
-- Linting: `ruff check` — no errors allowed on CI.
-
-## Project structure
-
-- `src/solution.py` — single-model pipeline (the entry point).
-- `src/feature_engineering.py` — shared feature builder.
-- `notebooks/` — experiments (EDA, ensemble, ablation, visualization).
-- `tests/` — CI smoke test.
-
-## Reporting issues
-
-Open a GitHub issue with:
-- What you expected vs. what happened.
-- Steps to reproduce.
-- Your Python version and OS.
+- `src/feature_engineering.py` — Stateful `SpatioTemporalFeatureBuilder` (`fit` / `transform` / `fit_transform`).
+- `src/solution.py` — End-to-end bagged GBDT competition pipeline (`LightGBM -> XGBoost -> CatBoost -> HGBR`).
+- `src/diagnostics.py` — Conformalized Quantile Regression (CQR), Moran's $I$, and PSI/KS drift checks.
+- `src/inference.py` — Low-latency `TrafficDemandPredictor` + native TreeSHAP engine.
+- `src/export_artifacts.py` — Trains production boosters and exports compact serving artifacts to `app/artifacts/`.
+- `src/api.py` — FastAPI real-time & batch inference microservice.
+- `app/streamlit_app.py` — Interactive Streamlit + PyDeck + Plotly telemetry dashboard.
+- `tests/` — Modular `pytest` suite and CSV schema validator.

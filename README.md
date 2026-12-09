@@ -1,38 +1,38 @@
 <div align="center">
 
-#  Traffic Demand Prediction
+# Traffic Demand Prediction
 
-### Spatio-temporal forecasting of normalized traffic demand on a 15-minute geohash grid
+### Spatio-temporal forecasting, conformal uncertainty & real-time ML serving on a 15-minute geohash grid
 
 [![Python](https://img.shields.io/badge/Python-3.9%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![scikit-learn](https://img.shields.io/badge/scikit--learn-1.x-F7931E?logo=scikitlearn&logoColor=white)](https://scikit-learn.org/)
-[![LightGBM](https://img.shields.io/badge/LightGBM-gradient%20boosting-9ACD32)](https://lightgbm.readthedocs.io/)
-[![XGBoost](https://img.shields.io/badge/XGBoost-gradient%20boosting-EB0F00)](https://xgboost.readthedocs.io/)
-[![CatBoost](https://img.shields.io/badge/CatBoost-gradient%20boosting-FFCC00)](https://catboost.ai/)
-[![Jupyter](https://img.shields.io/badge/Jupyter-notebooks-F37626?logo=jupyter&logoColor=white)](https://jupyter.org/)
+[![scikit-learn](https://img.shields.io/badge/scikit--learn-pipeline-F7931E?logo=scikitlearn&logoColor=white)](https://scikit-learn.org/)
+[![LightGBM](https://img.shields.io/badge/LightGBM-CQR%20%2B%20TreeSHAP-9ACD32)](https://lightgbm.readthedocs.io/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-REST%20microservice-009688?logo=fastapi&logoColor=white)](src/api.py)
+[![Pytest](https://img.shields.io/badge/pytest-12%20passing-0A9EDC?logo=pytest&logoColor=white)](tests/)
 [![CI](https://github.com/simply-mihir/traffic-demand-prediction/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/simply-mihir/traffic-demand-prediction/actions/workflows/ci.yml)
-[![Docker](https://img.shields.io/badge/Docker-ready-2496ED?logo=docker&logoColor=white)](Dockerfile)
-[![Demo](https://img.shields.io/badge/Live_Demo-HuggingFace_Spaces-FFD21E?logo=huggingface&logoColor=black)](https://simply-mihir-traffic-demand-prediction.hf.space)
+[![Docker](https://img.shields.io/badge/Docker-Compose%20ready-2496ED?logo=docker&logoColor=white)](docker-compose.yml)
 [![Demo](https://img.shields.io/badge/Live_Demo-Streamlit-FF4B4B?logo=streamlit&logoColor=white)](https://traffic-demand-prediction-simply-mihir.streamlit.app/)
+[![Demo](https://img.shields.io/badge/Live_Demo-HuggingFace_Spaces-FFD21E?logo=huggingface&logoColor=black)](https://simply-mihir-traffic-demand-prediction.hf.space)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-*Predicting travel demand to help understand urban traffic patterns and alleviate congestion.*
+*End-to-end urban travel-demand forecasting combining a 5-model stacked GBDT ensemble, finite-sample Conformalized Quantile Regression (80% CQR intervals), exact TreeSHAP attributions, Moran's I spatial diagnostics, a FastAPI microservice, and a 3D geospatial telemetry console.*
 
 </div>
 
 ---
 
-##  Overview
+## Overview
 
-This repository tackles a **travel-demand forecasting** problem: given a city's historical
-demand aggregated into **geohash locations** over **15-minute buckets**, predict the
-normalized `demand` (a value in `[0, 1]`) for a held-out future window.
+This project solves an urban **spatio-temporal travel-demand forecasting** challenge: given historical traffic demand aggregated across **1,249 geohash6 road-network cells** over **15-minute buckets**, forecast normalized `demand` in `[0, 1]` for future periods and serve calibrated, explainable predictions in real time.
 
-The data is a **spatio-temporal time series**, not a table of independent rows — and the
-solution is built around that fact. The headline pipeline is a **stacked ensemble of five
-gradient-boosted / tree models** on top of rich geohash×time features.
+Key engineering and data-science pillars:
 
-> **Evaluation metric:** `accuracy = max(0, 100 × R²(actual, predicted))`
+- **Zero-leakage stateful feature pipeline (`SpatioTemporalFeatureBuilder`)** — scikit-learn `BaseEstimator` / `TransformerMixin` computing strictly out-of-fold Bayesian target encodings, denoised reference-day profiles, night-window regime calibration, K-means geo-clusters (`k=30`), and `k=6` spatial neighbour spillover with zero train-serve skew between batch training and single-row API inference.
+- **5-model stacked ensemble (`97.85` accuracy)** — LightGBM + XGBoost + CatBoost + HistGradientBoosting + ExtraTrees combined via a non-negative Ridge meta-learner.
+- **Calibrated uncertainty & spatial statistics** — **Conformalized Quantile Regression (CQR)** lifts temporal holdout interval coverage from `70.1%` (raw quantiles) to **`83.8%`** (80% nominal target), while spatial features reduce **Global Moran's $I$** residual autocorrelation by **`69.3%`** (`0.4302` → `0.1320`).
+- **Production serving & observability** — Typed **FastAPI** microservice (`~11,262 predictions/sec` vectorized CPU throughput, `0.383 ms/row` HTTP batch latency), **PSI / Kolmogorov-Smirnov** drift monitoring, and a live **Streamlit + PyDeck + Plotly** console.
+
+> **Competition evaluation metric:** `accuracy = max(0, 100 × R²(actual, predicted))`
 
 <div align="center">
 <img src="assets/pipeline.svg" alt="Solution pipeline" width="100%"/>
@@ -40,111 +40,111 @@ gradient-boosted / tree models** on top of rich geohash×time features.
 
 ---
 
-##  Geospatial Analysis
+## Live Telemetry Console & REST API
+
+Explore live model inference interactively — every control runs the fitted `SpatioTemporalFeatureBuilder` + LightGBM point & quantile boosters + exact TreeSHAP attributions in real time:
+
+**[Streamlit Cloud](https://traffic-demand-prediction-simply-mihir.streamlit.app/)** | **[HuggingFace Spaces](https://simply-mihir-traffic-demand-prediction.hf.space)**
+
+1. **Cell Forecaster & What-If Simulator** — 96-slot (15-min) Plotly forecast trajectory with 80% CQR uncertainty ribbon, roadway upgrade/weather override delta comparison, and live local **TreeSHAP** attribution chart.
+2. **City-Wide 3D Demand Grid** — Interactive **PyDeck** `ColumnLayer` scoring all **1,249 geohashes** simultaneously for any timestamp and weather scenario, paired with bottleneck corridor rankings.
+3. **Validation, Spatial & Drift Diagnostics** — Temporal forward-holdout vs OOF comparison, stacked ensemble Ridge weights, Moran's $I$ residual clustering reduction, and Day 48 → Day 49 PSI/KS regime-shift telemetry.
+
+*(Privacy-safe serving: `app/artifacts/` stores only fitted encoders, compressed trees, and aggregated location metadata — zero raw competition rows are exposed.)*
+
+### FastAPI Microservice & CPU Latency Benchmark
+
+Launch locally via `make api` (`uvicorn src.api:app --port 8000`) or `docker compose up --build`:
+
+```bash
+curl -X POST http://localhost:8000/predict \
+  -H "Content-Type: application/json" \
+  -d '{"geohash":"qp02zt","hour":8,"minute":30,"road_type":"Highway","lanes":5,"weather":"Rainy","temperature":18.0}'
+```
+
+Measured warm CPU performance (`python src/benchmark.py`):
+
+| Workload | p50 (ms) | p95 (ms) | p99 (ms) | Throughput / Notes |
+|---|---:|---:|---:|---|
+| Single query (point + 80% CQR interval) | `24.95` | `31.63` | `63.46` | Point + `q10`/`q90` + CQR calibration |
+| Single query (+ exact TreeSHAP drivers) | `35.61` | `41.56` | `43.66` | Top-8 exact additive SHAP attributions |
+| 24-hour trajectory (`96 × 15m` slots) | `59.80` | `80.91` | `86.65` | Full daily profile + uncertainty band |
+| Full city grid (`1,249` geohash cells) | `110.90` | `123.42` | `123.99` | **`~11,262 predictions/sec`** |
+| FastAPI `POST /predict/batch` (250 rows) | `95.71` | `104.32` | `106.23` | **`0.383 ms/row`** end-to-end HTTP |
+
+---
+
+## Geospatial Analysis
 
 <div align="center">
 <img src="assets/demand_hotspot_map.png" alt="Demand hotspot map" width="60%"/>
 </div>
 
-<p align="center"><i>Demand hotspot map — brighter = higher average demand. The spatial clustering validates geohash-based features.</i></p>
+<p align="center"><i>Demand hotspot map — brighter = higher average demand. Spatial clustering motivates geohash hierarchy and k-NN spillover features.</i></p>
 
 <div align="center">
 <img src="assets/demand_by_hour.png" alt="Demand by hour" width="90%"/>
 </div>
 
-<p align="center"><i>Spatial evolution of demand across the day — the same hotspots intensify from night to morning.</i></p>
+<p align="center"><i>Spatial evolution of demand across the day — persistent corridors intensify from night into morning rush hour.</i></p>
 
 ---
 
-## Live Demo
-
-Explore demand predictions interactively — no setup required.
-
-**[HuggingFace Spaces](https://simply-mihir-traffic-demand-prediction.hf.space)** | **[Streamlit Cloud](https://traffic-demand-prediction-simply-mihir.streamlit.app)**
-
-Select a geohash, hour, road type, and weather condition to see the predicted demand, a 24-hour profile chart, a map pin, and location statistics. Both apps run on precomputed aggregated profiles (no raw data is exposed).
-
----
-
-##  Dataset
+## Dataset
 
 | File | Rows × Cols | Description |
 |------|-------------|-------------|
-| `train.csv` | 77,299 × 11 | Historical demand with context features |
-| `test.csv`  | 41,778 × 10 | Records to forecast (target hidden) |
-| `sample_submission.csv` | 5 × 2 | Submission format (`Index`, `demand`) |
-
-**Columns**
+| `train.csv` | 77,299 × 11 | Historical demand (Day 48 full + Day 49 `00:00–02:00`) |
+| `test.csv`  | 41,778 × 10 | Future daytime records to forecast (Day 49 continuation) |
+| `sample_submission.csv` | 5 × 2 | Submission schema (`Index`, `demand`) |
 
 | Column | Meaning |
 |--------|---------|
 | `Index` | Unique row identifier |
-| `geohash` | Geocoded location (decodes to lat/lon; adjacency preserved) |
-| `day` | Sequential day index (not a calendar date) |
-| `timestamp` | Time of day, `H:M`, on a 15-minute grid |
-| `RoadType`, `NumberofLanes`, `LargeVehicles`, `Landmarks` | Road context |
+| `geohash` | 6-char base-32 geocoded cell (decodes to lat/lon; spatial adjacency preserved) |
+| `day` | Sequential day index |
+| `timestamp` | Time of day (`H:M`) on a 15-minute grid |
+| `RoadType`, `NumberofLanes`, `LargeVehicles`, `Landmarks` | Roadway infrastructure context |
 | `Temperature`, `Weather` | Environmental context |
 | `demand` | **Target** — normalized traffic demand in `[0, 1]` |
 
-**Structure that matters:** training spans one full reference day plus the early hours of
-the next; the test set continues that next day through the daytime. The same geohash
-locations recur across train and test, and demand follows a smooth, location-specific
-**time-of-day profile** — the dominant predictive signal.
-
 ---
 
-##  Approach
+## Methodology & Statistical Rigor
 
-### 1 · Feature engineering (`src/feature_engineering.py`)
-Built **jointly on train + test** so every encoding is consistent.
+### 1 · Stateful Zero-Leakage Feature Engineering (`src/feature_engineering.py`)
+`SpatioTemporalFeatureBuilder` constructs **42 features** across five groups with strict fold isolation during `fit_transform` (verified by property tests in `tests/test_features.py`):
 
-- **Spatial** — geohash decoded to latitude/longitude, region prefixes, and **K-means
-  geo-clusters** grouping nearby locations.
-- **Temporal** — minutes-of-day, hour/minute, **cyclical sin/cos** encodings, day index,
-  day-of-week.
-- **Demand profile (core signal)** — **leak-free K-fold target encodings** of mean demand
-  at multiple granularities (`geohash`, `geohash×hour`, `geohash×slot`, region×hour, …),
-  a **denoised reference-day time-of-day profile**, and a per-geohash recent level.
-- **Spatial spillover** — mean demand of each location's *k* nearest geohash neighbours
-  at the same time slot (geohash adjacency is preserved), capturing local diffusion.
-- **Context** — road and weather attributes (numeric + categorical).
+- **Spatial** — Custom base-32 geohash decoder (`gh_lat`, `gh_lon`), hierarchical prefixes (`gh_pre4`, `gh_pre5`), fitted integer vocabularies, and **K-means geo-clusters (`k=30`)**.
+- **Temporal** — Minutes-of-day (`mod`), `hour`, `minute`, **cyclical sin/cos** encodings (`mod_sin/cos`, `hour_sin/cos`), `day`, and `day_of_week`.
+- **Demand profiles & encodings** — Out-of-fold **Bayesian-smoothed target encodings** across 11 composite keys (`geohash`, `geohash×hour`, `geohash×mod`, `gh4×hour`, `gh5×hour`, `geohash×RoadType`, `RoadType×hour`, `Weather×hour`, …), denoised reference-day profile (`d48_smooth`) + `±15m / ±30m` lags & local slope (`d48_trend`), recent geohash level (`recent_gh`), and night-window **day regime calibration** (`cal_factor`, `cal_profile`).
+- **Spatial spillover** — Mean same-slot demand across each cell's **`k=6` nearest geohash neighbours** (`nb_demand`).
+- **Roadway & weather context** — `RoadType`, `NumberofLanes`, `LargeVehicles`, `Landmarks`, `Weather`, `Temperature`.
 
 <div align="center">
 <img src="assets/feature_importance.svg" alt="Feature importances" width="80%"/>
 </div>
 
-The chart above is the model's **permutation importance** — the reference-day time-of-day
-profile and geohash×time demand encodings carry the signal, confirming the spatio-temporal framing.
-
-### 2 · Models
-- **`src/solution.py`** — single end-to-end pipeline: gradient-boosted trees
-  (**LightGBM**, automatic fallback to scikit-learn **HistGradientBoosting**), trained in
-  **log space**, predictions clipped to `[0, 1]`, **bagged over 3 seeds × 5 folds**.
-- **`notebooks/02_stacked_ensemble.ipynb`** — the headline model: **out-of-fold stacking**
-  of **LightGBM + XGBoost + CatBoost + HistGradientBoosting + ExtraTrees**, combined by a
-  **Ridge meta-learner**. Boosters use `geohash` and other categoricals **natively**.
-- **`notebooks/07_model_comparison.ipynb`** — head-to-head comparison of all five model
-  families trained independently, showing why stacking outperforms: a prediction
-  correlation matrix reveals the error diversity that the meta-learner exploits.
-
-### 3 · Validation
-A **forward holdout** (train on the reference day, predict the held-out next-day records)
-is used for model selection — a random K-fold split is optimistic for time-series data and
-is reported only for reference.
+### 2 · Models, Uncertainty & Spatial Diagnostics (`src/solution.py`, `src/diagnostics.py`)
+- **Single-command GBDT pipeline (`src/solution.py`)** — Bagged 3-seed × 5-fold ensemble in `log1p` space with validation early stopping and automatic backend cascade (`LightGBM → XGBoost → CatBoost → HistGradientBoosting`).
+- **5-model stacked ensemble (`notebooks/02_stacked_ensemble.ipynb`)** — Out-of-fold predictions from LightGBM, XGBoost, CatBoost, HistGradientBoosting, and ExtraTrees blended by a non-negative Ridge meta-learner (**`97.85`** competition accuracy).
+- **Conformalized Quantile Regression (`ConformalQuantileCalibrator`)** — Calibrates LightGBM `α=0.10` and `α=0.90` quantile regressors on a temporal forward calibration split (`Day 49 00:00–01:00`), achieving **`83.8%` empirical holdout coverage** (`Day 49 01:15–02:00`) vs `70.1%` uncalibrated.
+- **Spatial residual & drift verification** — Global **Moran's $I$** over the `k=6` spatial graph drops from `0.4302` (`z=24.3`) on a non-spatial temporal baseline to `0.1320` (**`-69.3%`** spatial error clustering). Matched night-window **PSI** and **two-sample KS** tests monitor Day 48 → Day 49 regime shifts.
 
 ---
 
-##  Results
+## Results
 
 <div align="center">
 <img src="assets/results.svg" alt="Results by approach" width="90%"/>
 </div>
 
-| Approach | Accuracy |
-|----------|:--------:|
-| Persistence baseline | ~80 |
-| Single GBM (`solution.py`) | ~90 |
-| **Stacked ensemble** (`02_stacked_ensemble.ipynb`) | **97.85** |
+| Approach | Validation / Metric | Score |
+|----------|---------------------|:-----:|
+| Persistence baseline | Copy reference-day slot | ~80.0 |
+| Production LightGBM + CQR (`src/export_artifacts.py`) | Temporal forward holdout (`Day 48 → Day 49`) | `R² = 0.8009` (`MAE = 0.0347`) |
+| Production LightGBM (`src/solution.py`) | 5-fold leak-free OOF | `R² = 0.9654` (`96.54`) |
+| **5-Model Ridge Stacked Ensemble** (`02_stacked_ensemble.ipynb`) | **Competition Leaderboard (`100 × R²`)** | **97.85** |
 
 ### Feature ablation
 
@@ -152,21 +152,15 @@ is reported only for reference.
 <img src="assets/ablation.png" alt="Ablation study" width="80%"/>
 </div>
 
-<p align="center"><i>Each row adds one feature group — geohash×time target encodings provide the largest single lift.</i></p>
-
-### Model comparison
+### Model comparison & error diversity
 
 <div align="center">
 <img src="assets/model_comparison.png" alt="Model comparison" width="80%"/>
 </div>
 
-<p align="center"><i>Stacking beats every individual model — the Ridge meta-learner exploits diverse error patterns across five model families.</i></p>
-
 <div align="center">
 <img src="assets/model_correlation.png" alt="Prediction correlation" width="55%"/>
 </div>
-
-<p align="center"><i>OOF prediction correlation — lower off-diagonal values mean more diverse errors, which is what stacking exploits.</i></p>
 
 ### Error analysis
 
@@ -174,124 +168,88 @@ is reported only for reference.
 <img src="assets/error_by_hour.png" alt="Error by hour" width="80%"/>
 </div>
 
-<p align="center"><i>Errors peak during high-demand hours; the model slightly under-predicts demand spikes.</i></p>
-
-Validation uses a **forward holdout** (train on the reference day, predict the held-out
-next-day records) so reported numbers reflect true forecasting performance rather than an
-optimistic random split. See [`docs/APPROACH.md`](docs/APPROACH.md) for the full
-methodology, EDA, and ablations.
+See [docs/APPROACH.md](docs/APPROACH.md) for the complete mathematical write-up, conformal calibration details, Moran's $I$ formulation, and MLOps drift analysis.
 
 ---
 
-##  Quickstart
+## Quickstart & Commands
 
 ```bash
-# 1. clone & install
+# 1. Clone & install with ML, API, dashboard, and dev extras
 git clone https://github.com/simply-mihir/traffic-demand-prediction.git
 cd traffic-demand-prediction
-pip install -r requirements.txt          # LightGBM/XGBoost/CatBoost optional; HGBR fallback works
+pip install -e ".[boosting,app,api,dev]"
 
-# 2. place the data
-#    put train.csv, test.csv, sample_submission.csv in ./data/
+# 2. Launch the live Streamlit telemetry console (uses pre-built app/artifacts/)
+make app
 
-# 3a. run the single-model pipeline
-python src/solution.py                    # writes submission.csv
+# 3. Launch the FastAPI inference microservice (:8000/docs for OpenAPI UI)
+make api
 
-# 3b. or run the stacked ensemble
-jupyter notebook notebooks/02_stacked_ensemble.ipynb
+# 4. Run full lint, static type checking, and 12-test pytest suite
+make lint && make test
 ```
-
-Both produce a `submission.csv` of shape **(41778, 2)** with columns `Index, demand`,
-predictions clipped to `[0, 1]`.
-
----
-
-
-##  Quick commands
 
 | Command | What it does |
 |---------|-------------|
-| `make train` | Run the single-model pipeline → `submission.csv` |
-| `make ensemble` | Execute the stacked-ensemble notebook |
-| `make test` | CI smoke test on synthetic data |
-| `make lint` | Run ruff + mypy |
-| `python tests/validate_data.py` | Schema & quality checks on `data/*.csv` |
-| `docker build -t traffic . && docker run traffic` | Containerized smoke test |
+| `make train` | Run bagged multi-seed GBDT pipeline on `data/*.csv` → `submission.csv` |
+| `make artifacts` | Train point + quantile models, run CQR/Moran/PSI diagnostics → `app/artifacts/` |
+| `make ensemble` | Execute the 5-model Ridge stacked-ensemble notebook |
+| `make app` | Start the interactive Streamlit + PyDeck + TreeSHAP dashboard (`:8501`) |
+| `make api` | Start the FastAPI real-time & batch inference server (`:8000`) |
+| `make benchmark` | Run `p50 / p95 / p99` CPU latency & throughput benchmark |
+| `make test` | Run `pytest` (features, diagnostics, FastAPI, headless UI) + synthetic smoke test |
+| `make lint` | Enforce `ruff check`, `ruff format --check`, and `mypy` |
+| `docker compose up --build` | Run containerized FastAPI (`:8000`) + Streamlit (`:8501`) services |
 
 ---
 
+## Repository Structure
 
-##  Repository structure
-
-```
+```text
 traffic-demand-prediction/
 ├── README.md
 ├── LICENSE
-├── Makefile                        # one-command: make train / make test
-├── Dockerfile                      # reproducible container
-├── CHANGELOG.md                    # iteration history
-├── CONTRIBUTING.md                 # how to contribute
-├── requirements.txt
-├── .gitignore
-├── .pre-commit-config.yaml         # auto-format on commit (ruff)
+├── pyproject.toml                  # Installable package + ruff / mypy / pytest config
+├── requirements.txt                # Cloud deployment dependencies
+├── Makefile                        # Developer workflow automation
+├── Dockerfile                      # Production Python 3.11 + OpenMP container
+├── docker-compose.yml              # Multi-service FastAPI (:8000) + Streamlit (:8501)
+├── CHANGELOG.md                    # Release history (v0.1 → v5.0)
+├── CONTRIBUTING.md                 # Contribution & testing guide
+├── .pre-commit-config.yaml         # Automated formatting & large-file guard
 ├── .github/
-│   ├── workflows/ci.yml            # CI workflow (build badge)
-│   └── ISSUE_TEMPLATE/             # bug report + feature request
-├── app/
-│   ├── streamlit_app.py            # interactive demo (glass-morphism UI)
-│   ├── data/profiles_*.csv|json    # precomputed profiles (no raw data)
-│   └── .streamlit/config.toml      # dark theme
+│   ├── workflows/ci.yml            # GitHub Actions: ruff + mypy + pytest + smoke test
+│   └── ISSUE_TEMPLATE/
 ├── src/
-│   ├── solution.py                 # end-to-end pipeline (LightGBM → HGBR)
-│   └── feature_engineering.py      # shared feature builder (42 features)
-├── notebooks/
-│   ├── 01_eda.ipynb                # exploratory data analysis
-│   ├── 02_stacked_ensemble.ipynb   # 5-model stacked ensemble (headline)
-│   ├── 03_recursive_forecast.ipynb # autoregressive experiment
-│   ├── 04_error_analysis.ipynb     # residual analysis by hour/road/weather
-│   ├── 05_ablation_study.ipynb     # feature-group contribution study
-│   └── 06_geospatial_visualization.ipynb  # demand heatmaps & clusters
-│   ├── 07_model_comparison.ipynb   # individual models vs stacked ensemble
+│   ├── __init__.py
+│   ├── feature_engineering.py      # Stateful leak-free SpatioTemporalFeatureBuilder (42 features)
+│   ├── solution.py                 # Multi-backend bagged GBDT training pipeline
+│   ├── diagnostics.py              # Conformal Quantile Regression, Moran's I, PSI/KS drift
+│   ├── inference.py                # Low-latency TrafficDemandPredictor + TreeSHAP engine
+│   ├── export_artifacts.py         # Artifact trainer & diagnostics exporter
+│   ├── api.py                      # Typed FastAPI REST microservice
+│   └── benchmark.py                # p50/p95/p99 latency & throughput benchmark
+├── app/
+│   ├── streamlit_app.py            # Live ML + 3D PyDeck + Plotly + TreeSHAP telemetry console
+│   ├── artifacts/                  # Privacy-safe compressed boosters, encoders & diagnostics
+│   ├── data/                       # Legacy aggregated profile CSVs
+│   └── .streamlit/config.toml
 ├── tests/
-│   ├── make_synth_and_check.py     # CI smoke test
-│   └── validate_data.py            # schema & quality checks
+│   ├── test_features.py            # Zero-leakage, vocabulary stability & single-row parity tests
+│   ├── test_diagnostics.py         # Conformal CQR coverage, Moran's I & PSI tests
+│   ├── test_api.py                 # FastAPI TestClient contract & 422 validation tests
+│   ├── test_streamlit_app.py       # Headless Streamlit AppTest What-If interaction test
+│   ├── make_synth_and_check.py     # Isolated end-to-end synthetic training smoke test
+│   └── validate_data.py            # Input CSV schema validator
+├── notebooks/                      # 01_eda through 07_model_comparison Jupyter notebooks
 ├── docs/
-│   └── APPROACH.md                 # full methodology
-├── assets/                         # SVG diagrams + generated PNG charts
-└── data/.gitkeep                   # local data (git-ignored)
+│   └── APPROACH.md                 # Deep-dive methodology & engineering architecture
+└── assets/                         # SVG architecture diagrams & matplotlib analysis figures
 ```
 
 ---
-##  More Visualizations
 
-| | |
-|:---:|:---:|
-| ![Grid](assets/geospatial_grid.png) | ![Clusters](assets/geo_clusters.png) |
-| *Decoded geohash grid* | *K-means geo-clusters (k=30)* |
-| ![Spillover](assets/spatial_spillover.png) | ![Residuals](assets/residual_dist.png) |
-| *Own vs. neighbour demand* | *Residual distribution* |
-
----
-##  Tech Stack
-
-| Layer | Technologies |
-|-------|-------------|
-| Core ML | Python, pandas, NumPy, scikit-learn |
-| Gradient boosting | LightGBM, XGBoost, CatBoost |
-| Ensemble | Ridge meta-learner, K-Fold OOF stacking |
-| Visualization | matplotlib (dark-themed spatial heatmaps) |
-| Interactive demo | Streamlit (glass-morphism CSS, profile serving) |
-| CI/CD | GitHub Actions |
-| Containerization | Docker |
-| Code quality | ruff, pre-commit hooks |
-| Build automation | GNU Make |
-
----
-
-##  License
+## License
 
 Released under the [MIT License](LICENSE).
-
-<div align="center">
-<sub>Built for a traffic demand forecasting challenge · spatio-temporal ML</sub>
-</div>
