@@ -60,9 +60,30 @@ CSS = """
 
     #MainMenu, footer { visibility: hidden; }
 
+    /* Remove the platform strip (Fork / GitHub / Deploy) that overlaps the page header.
+       The header stays in the DOM, transparent, so the sidebar toggle keeps working. */
+    header[data-testid="stHeader"] {
+        background: transparent !important;
+        height: 0 !important;
+        min-height: 0 !important;
+    }
+    [data-testid="stToolbar"],
+    [data-testid="stDecoration"],
+    [data-testid="stStatusWidget"],
+    .stAppDeployButton {
+        display: none !important;
+    }
+    [data-testid="stSidebarCollapsedControl"],
+    [data-testid="stExpandSidebarButton"] {
+        position: fixed;
+        top: 0.6rem;
+        left: 0.6rem;
+        z-index: 100;
+    }
+
     .block-container {
         max-width: 1380px;
-        padding-top: 1.8rem;
+        padding-top: 2.4rem;
         padding-bottom: 3rem;
     }
 
