@@ -1,0 +1,584 @@
+/* Corridor web console. Talks to the FastAPI service that serves this folder. */
+(() => {
+  "use strict";
+
+  const API = new URL("../", window.location.href).pathname.replace(/\/$/, "");
+  const ROADS = ["Highway", "Street", "Residential"];
+  const SVGNS = "http://www.w3.org/2000/svg";
+  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  const $ = (id) => document.getElementById(id);
+  const state = {
+    hour: 8,
+    minute: 30,
+    weather: "Sunny",
+    temp: 24,
+    road: "",
+    gh: null,
+    enabled: { Highway: true, Street: true, Residential: true },
+    cells: [],
+    byGh: new Map(),
+    pred: null,
+    curve: null,
+    diag: null,
+    seq: { snap: 0, pred: 0, curve: 0 },
+    firstFlow: true,
+  };
+
+  /* ---------- helpers ---------- */
+  const fmt = (v, d = 4) => Number(v).toFixed(d);
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const debounce = (fn, ms) => {
+    let t;
+    return (...a) => {
+      clearTimeout(t);
+      t = setTimeout(() => fn(...a), ms);
+    };
+  };
+  const svgEl = (tag, attrs = {}, parent) => {
+    const n = document.createElementNS(SVGNS, tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+    if (parent) parent.appendChild(n);
+    return n;
+  };
+  const hexToRgb = (h) => {
+    const s = h.replace("#", "");
+    return [0, 2, 4].map((i) => parseInt(s.slice(i, i + 2), 16));
+  };
+  let ramp = { lo: [58, 66, 80], hi: [196, 238, 90] };
+  const readRamp = () => {
+    ramp = { lo: hexToRgb(css("--ramp-lo")), hi: hexToRgb(css("--ramp-hi")) };
+  };
+  const rampColor = (t) => {
+    const k = Math.pow(clamp(t, 0, 1), 0.7);
+    const c = ramp.lo.map((a, i) => Math.round(a + (ramp.hi[i] - a) * k));
+    return `rgb(${c[0]},${c[1]},${c[2]})`;
+  };
+  const tween = (el, to, dp) => {
+    const from = parseFloat(el.dataset.v || "0") || 0;
+    el.dataset.v = String(to);
+    if (reduceMotion || Math.abs(to - from) < 1e-9) {
+      el.textContent = fmt(to, dp);
+      return;
+    }
+    const t0 = performance.now();
+    const step = (now) => {
+      const p = clamp((now - t0) / 450, 0, 1);
+      const e = 1 - Math.pow(1 - p, 3);
+      el.textContent = fmt(from + (to - from) * e, dp);
+      if (p < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  };
+  const quantile = (arr, q) => {
+    if (!arr.length) return 0;
+    const s = [...arr].sort((a, b) => a - b);
+    const i = (s.length - 1) * q;
+    const lo = Math.floor(i);
+    return s[lo] + (s[Math.min(lo + 1, s.length - 1)] - s[lo]) * (i - lo);
+  };
+
+  async function api(path) {
+    const res = await fetch(API + path);
+    if (!res.ok) throw new Error(`${res.status} ${res.statusText} for ${path}`);
+    return res.json();
+  }
+  const showError = (msg) => {
+    $("error-text").textContent = msg;
+    $("error-banner").hidden = false;
+  };
+  const clearError = () => {
+    $("error-banner").hidden = true;
+  };
+
+  /* ---------- theme ---------- */
+  function applyThemeIcon() {
+    const dark = document.documentElement.dataset.theme === "dark";
+    $("theme-toggle").innerHTML = `<i class="ph ph-${dark ? "sun" : "moon"}" aria-hidden="true"></i>`;
+  }
+  $("theme-toggle").addEventListener("click", () => {
+    const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    document.documentElement.dataset.theme = next;
+    localStorage.setItem("corridor-theme", next);
+    applyThemeIcon();
+    readRamp();
+    paintMap();
+    renderFlow(false);
+    renderCurve();
+    renderGauge();
+  });
+
+  /* ---------- scenario controls ---------- */
+  function wireControls() {
+    $("hour").addEventListener("input", (e) => {
+      state.hour = +e.target.value;
+      $("hour-out").textContent = String(state.hour).padStart(2, "0");
+      scheduleRefresh();
+    });
+    $("temp").addEventListener("input", (e) => {
+      state.temp = +e.target.value;
+      $("temp-out").textContent = `${state.temp.toFixed(1)} °C`;
+      scheduleRefresh();
+    });
+    $("road").addEventListener("change", (e) => {
+      state.road = e.target.value;
+      scheduleRefresh();
+    });
+    for (const [id, key, num] of [
+      ["seg-minute", "minute", true],
+      ["seg-weather", "weather", false],
+    ]) {
+      $(id).addEventListener("click", (e) => {
+        const b = e.target.closest("button[data-v]");
+        if (!b) return;
+        state[key] = num ? +b.dataset.v : b.dataset.v;
+        syncSegments();
+        scheduleRefresh();
+      });
+    }
+    $("gh-input").addEventListener("focus", (e) => e.target.select());
+    $("gh-input").addEventListener("change", (e) => {
+      const v = e.target.value.trim().toLowerCase();
+      if (state.byGh.has(v)) {
+        selectCell(v);
+      } else {
+        $("gh-help").textContent = "That cell is not in the catalogue. Pick one from the list.";
+        $("gh-help").classList.add("is-error");
+      }
+    });
+    $("retry").addEventListener("click", () => boot());
+    window.addEventListener("resize", debounce(() => {
+      renderFlow(false);
+      renderCurve();
+    }, 120));
+  }
+  function syncSegments() {
+    for (const b of $("seg-minute").children) b.setAttribute("aria-checked", String(+b.dataset.v === state.minute));
+    for (const b of $("seg-weather").children) b.setAttribute("aria-checked", String(b.dataset.v === state.weather));
+    $("hour").value = state.hour;
+    $("hour-out").textContent = String(state.hour).padStart(2, "0");
+  }
+
+  /* ---------- data loading ---------- */
+  const scheduleRefresh = debounce(() => refreshAll(), 110);
+
+  async function loadSnapshot() {
+    const id = ++state.seq.snap;
+    const q = new URLSearchParams({
+      hour: state.hour,
+      minute: state.minute,
+      weather: state.weather,
+      temperature: state.temp,
+    });
+    if (state.road) q.set("road_override", state.road);
+    const data = await api(`/city/snapshot?${q}`);
+    if (id !== state.seq.snap) return;
+    state.cells = data.cells;
+    state.byGh = new Map(data.cells.map((c) => [c.geohash, c]));
+  }
+
+  async function loadPrediction() {
+    const id = ++state.seq.pred;
+    const cell = state.byGh.get(state.gh);
+    if (!cell) return;
+    const body = {
+      geohash: state.gh,
+      hour: state.hour,
+      minute: state.minute,
+      road_type: state.road || cell.road,
+      lanes: cell.lanes,
+      large_vehicles: cell.large,
+      landmarks: cell.marks,
+      weather: state.weather,
+      temperature: state.temp,
+      explain: true,
+    };
+    const res = await fetch(API + "/predict", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) throw new Error(`predict failed: ${res.status}`);
+    const data = await res.json();
+    if (id === state.seq.pred) state.pred = data;
+  }
+
+  let lastCurveKey = "";
+  async function loadCurve() {
+    const key = [state.gh, state.weather, state.temp, state.road].join("|");
+    if (key === lastCurveKey && state.curve) return;
+    const id = ++state.seq.curve;
+    const q = new URLSearchParams({ weather: state.weather, temperature: state.temp });
+    if (state.road) q.set("road_type", state.road);
+    const data = await api(`/locations/${state.gh}/trajectory?${q}`);
+    if (id === state.seq.curve) {
+      state.curve = data.slots;
+      lastCurveKey = key;
+    }
+  }
+
+  async function refreshAll() {
+    document.body.classList.add("is-loading");
+    try {
+      await loadSnapshot();
+      await Promise.all([loadPrediction(), loadCurve()]);
+      clearError();
+      renderAll();
+    } catch (err) {
+      showError(`Could not reach the forecast API. ${err.message}`);
+    } finally {
+      document.body.classList.remove("is-loading");
+    }
+  }
+
+  function selectCell(gh) {
+    state.gh = gh;
+    const c = state.byGh.get(gh);
+    $("gh-input").value = gh;
+    $("gh-help").classList.remove("is-error");
+    $("gh-help").textContent = c ? `${c.road}, ${c.lanes} lanes, cluster C${String(c.cluster).padStart(2, "0")}` : "";
+    refreshAll();
+  }
+
+  /* ---------- render: all ---------- */
+  function renderAll() {
+    $("slot-big").textContent = `${String(state.hour).padStart(2, "0")}:${String(state.minute).padStart(2, "0")}`;
+    renderFlow(state.firstFlow);
+    state.firstFlow = false;
+    paintMap();
+    renderCurve();
+    renderGauge();
+    renderDrivers();
+  }
+
+  /* ---------- render: flow ---------- */
+  function enabledCells() {
+    return state.cells.filter((c) => state.enabled[c.road]);
+  }
+
+  function renderFlow(animate) {
+    const all = state.cells;
+    const on = enabledCells();
+    const preds = on.map((c) => c.pred);
+    const mean = preds.length ? preds.reduce((a, b) => a + b, 0) / preds.length : 0;
+    tween($("flow-mean"), mean, 4);
+    $("p95").textContent = fmt(quantile(preds, 0.95), 3);
+    $("hot-count").textContent = on.filter((c) => c.pred >= 0.15).length.toLocaleString();
+    $("flow-meta").textContent = `${on.length.toLocaleString()} of ${all.length.toLocaleString()} cells`;
+
+    const groups = ROADS.map((r) => {
+      const cs = all.filter((c) => c.road === r);
+      const sum = cs.reduce((a, c) => a + c.pred, 0);
+      return { road: r, n: cs.length, sum, mean: cs.length ? sum / cs.length : 0 };
+    });
+    const enabledSum = groups.filter((g) => state.enabled[g.road]).reduce((a, g) => a + g.sum, 0) || 1;
+
+    const ul = $("ports");
+    ul.innerHTML = "";
+    for (const g of groups) {
+      const li = document.createElement("li");
+      li.className = "port" + (state.enabled[g.road] ? "" : " is-off");
+      const share = state.enabled[g.road] ? (g.sum / enabledSum) * 100 : 0;
+      li.innerHTML = `
+        <div>
+          <div class="port-name">${g.road}</div>
+          <div class="port-sub">${g.n.toLocaleString()} cells, mean ${fmt(g.mean, 3)}, ${share.toFixed(1)}% of flow</div>
+        </div>
+        <button class="switch" type="button" role="switch" aria-checked="${state.enabled[g.road]}" aria-label="Include ${g.road} cells"></button>`;
+      li.querySelector(".switch").addEventListener("click", () => {
+        const others = ROADS.filter((r) => r !== g.road && state.enabled[r]).length;
+        if (state.enabled[g.road] && others === 0) return; // keep at least one road type on
+        state.enabled[g.road] = !state.enabled[g.road];
+        renderFlow(false);
+        paintMap();
+      });
+      ul.appendChild(li);
+    }
+
+    // curved flow bands from the source node to each port
+    const svg = $("flow-svg");
+    svg.innerHTML = "";
+    const host = $("flow").getBoundingClientRect();
+    const src = document.querySelector(".flow-source").getBoundingClientRect();
+    if (host.width < 560 || !src.width) return;
+    const x0 = src.right - host.left;
+    const defs = svgEl("defs", {}, svg);
+    const ports = [...ul.children];
+    groups.forEach((g, i) => {
+      const pr = ports[i].getBoundingClientRect();
+      const x1 = pr.left - host.left;
+      const y1 = pr.top - host.top + pr.height / 2;
+      const y0 = src.top - host.top + 14 + ((i + 0.5) / groups.length) * (src.height - 28);
+      const on_ = state.enabled[g.road];
+      const share = on_ ? g.sum / enabledSum : 0;
+      const w = on_ ? clamp(share * 46, 4, 40) : 2;
+      const gid = `g${i}`;
+      const grad = svgEl("linearGradient", { id: gid, gradientUnits: "userSpaceOnUse", x1: x0, y1: 0, x2: x1, y2: 0 }, defs);
+      svgEl("stop", { offset: "0", "stop-color": on_ ? css("--accent") : css("--line-strong"), "stop-opacity": on_ ? "0.95" : "0.6" }, grad);
+      svgEl("stop", { offset: "1", "stop-color": on_ ? css("--accent") : css("--line-strong"), "stop-opacity": on_ ? "0.28" : "0.3" }, grad);
+      const xm = x0 + (x1 - x0) * 0.55;
+      const p = svgEl("path", { d: `M ${x0} ${y0} C ${xm} ${y0}, ${xm - 40} ${y1}, ${x1} ${y1}`, stroke: `url(#${gid})`, "stroke-width": w }, svg);
+      if (animate) p.classList.add("draw");
+    });
+  }
+
+  /* ---------- render: map ---------- */
+  let mapNodes = [];
+  let ringEl = null;
+  function buildMap() {
+    const svg = $("map");
+    svg.innerHTML = "";
+    const W = 400, H = 440, pad = 22;
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    const lats = state.cells.map((c) => c.lat);
+    const lons = state.cells.map((c) => c.lon);
+    const lat0 = (Math.min(...lats) + Math.max(...lats)) / 2;
+    const kx = Math.cos((lat0 * Math.PI) / 180);
+    const x = (c) => (c.lon - Math.min(...lons)) * kx;
+    const minX = Math.min(...state.cells.map(x));
+    const maxX = Math.max(...state.cells.map(x));
+    const minY = Math.min(...lats);
+    const maxY = Math.max(...lats);
+    const s = Math.min((W - 2 * pad) / (maxX - minX || 1), (H - 2 * pad) / (maxY - minY || 1));
+    const ox = (W - (maxX - minX) * s) / 2;
+    const oy = (H - (maxY - minY) * s) / 2;
+    const g = svgEl("g", {}, svg);
+    mapNodes = state.cells.map((c) => {
+      const n = svgEl("circle", {
+        cx: (ox + (x(c) - minX) * s).toFixed(1),
+        cy: (H - oy - (c.lat - minY) * s).toFixed(1),
+        r: 3.3,
+        "data-gh": c.geohash,
+      }, g);
+      return n;
+    });
+    ringEl = svgEl("circle", { r: 9, fill: "none", "stroke-width": 2, "pointer-events": "none" }, svg);
+  }
+
+  function paintMap() {
+    if (!state.cells.length) return;
+    if (mapNodes.length !== state.cells.length) buildMap();
+    state.cells.forEach((c, i) => {
+      const n = mapNodes[i];
+      const on = state.enabled[c.road];
+      n.setAttribute("fill", rampColor(c.pred / 0.5));
+      n.setAttribute("opacity", on ? "0.92" : "0.12");
+      n.style.pointerEvents = on ? "auto" : "none";
+    });
+    const sel = mapNodes[state.cells.findIndex((c) => c.geohash === state.gh)];
+    if (sel && ringEl) {
+      ringEl.setAttribute("cx", sel.getAttribute("cx"));
+      ringEl.setAttribute("cy", sel.getAttribute("cy"));
+      ringEl.setAttribute("stroke", css("--text"));
+      ringEl.style.display = "";
+    }
+    const c = state.byGh.get(state.gh);
+    $("map-caption").textContent = c
+      ? `Selected ${c.geohash}: ${fmt(c.pred)} at ${$("slot-big").textContent}`
+      : "Select any cell to forecast it.";
+  }
+
+  function wireMap() {
+    const svg = $("map");
+    const tip = $("map-tip");
+    svg.addEventListener("click", (e) => {
+      const gh = e.target.getAttribute && e.target.getAttribute("data-gh");
+      if (gh) selectCell(gh);
+    });
+    svg.addEventListener("mousemove", (e) => {
+      const gh = e.target.getAttribute && e.target.getAttribute("data-gh");
+      const c = gh && state.byGh.get(gh);
+      if (!c) {
+        tip.hidden = true;
+        return;
+      }
+      const r = svg.parentElement.getBoundingClientRect();
+      tip.hidden = false;
+      tip.textContent = `${c.geohash}  ${c.road}  ${fmt(c.pred)}`;
+      tip.style.left = `${clamp(e.clientX - r.left + 12, 4, r.width - 190)}px`;
+      tip.style.top = `${clamp(e.clientY - r.top - 34, 4, r.height - 30)}px`;
+    });
+    svg.addEventListener("mouseleave", () => (tip.hidden = true));
+  }
+
+  /* ---------- render: curve ---------- */
+  let curveGeom = null;
+  function renderCurve() {
+    const svg = $("curve");
+    const slots = state.curve;
+    if (!slots) return;
+    const W = svg.clientWidth || 600;
+    const H = svg.clientHeight || 230;
+    const m = { l: 40, r: 8, t: 8, b: 24 };
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    svg.innerHTML = "";
+    const maxY = Math.max(...slots.map((s) => s.upper_80), 0.05) * 1.08;
+    const X = (i) => m.l + (i / 95) * (W - m.l - m.r);
+    const Y = (v) => m.t + (1 - v / maxY) * (H - m.t - m.b);
+    curveGeom = { m, W, X, Y };
+
+    const axis = svgEl("g", { class: "axis" }, svg);
+    for (let k = 0; k <= 4; k++) {
+      const v = (maxY * k) / 4;
+      svgEl("line", { x1: m.l, x2: W - m.r, y1: Y(v), y2: Y(v), class: "gridline" }, axis);
+      svgEl("text", { x: m.l - 8, y: Y(v) + 4, "text-anchor": "end" }, axis).textContent = v.toFixed(2);
+    }
+    for (let h = 0; h < 24; h += 4) {
+      svgEl("text", { x: X(h * 4), y: H - 6, "text-anchor": "middle" }, axis).textContent = `${String(h).padStart(2, "0")}:00`;
+    }
+    const up = slots.map((s, i) => `${X(i)},${Y(s.upper_80)}`);
+    const lo = slots.map((s, i) => `${X(i)},${Y(s.lower_80)}`).reverse();
+    svgEl("polygon", { points: [...up, ...lo].join(" "), fill: css("--accent"), "fill-opacity": 0.16 }, svg);
+    svgEl("polyline", { points: slots.map((s, i) => `${X(i)},${Y(s.predicted)}`).join(" "), fill: "none", stroke: css("--accent"), "stroke-width": 2.4, "stroke-linejoin": "round" }, svg);
+
+    const idx = state.hour * 4 + state.minute / 15;
+    svgEl("line", { x1: X(idx), x2: X(idx), y1: m.t, y2: H - m.b, stroke: css("--line-strong"), "stroke-dasharray": "3 4" }, svg);
+    svgEl("circle", { cx: X(idx), cy: Y(slots[idx].predicted), r: 6, fill: css("--bg"), stroke: css("--accent"), "stroke-width": 3 }, svg);
+
+    const preds = slots.map((s) => s.predicted);
+    const pk = preds.indexOf(Math.max(...preds));
+    const tr = preds.indexOf(Math.min(...preds));
+    $("peak").textContent = `${fmt(preds[pk])} at ${slots[pk].time_label}`;
+    $("trough").textContent = `${fmt(preds[tr])} at ${slots[tr].time_label}`;
+    $("daymean").textContent = fmt(preds.reduce((a, b) => a + b, 0) / preds.length);
+    $("curve-cell").textContent = state.gh || "no cell";
+  }
+
+  function wireCurve() {
+    const svg = $("curve");
+    const tip = $("curve-tip");
+    const slotAt = (e) => {
+      if (!curveGeom || !state.curve) return null;
+      const r = svg.getBoundingClientRect();
+      const px = ((e.clientX - r.left) / r.width) * curveGeom.W;
+      return clamp(Math.round(((px - curveGeom.m.l) / (curveGeom.W - curveGeom.m.l - curveGeom.m.r)) * 95), 0, 95);
+    };
+    svg.addEventListener("mousemove", (e) => {
+      const i = slotAt(e);
+      if (i === null) return;
+      const s = state.curve[i];
+      const r = svg.getBoundingClientRect();
+      tip.hidden = false;
+      tip.textContent = `${s.time_label}  ${fmt(s.predicted)}  [${fmt(s.lower_80, 3)}, ${fmt(s.upper_80, 3)}]`;
+      tip.style.left = `${clamp(e.clientX - r.left + 12, 4, r.width - 250)}px`;
+      tip.style.top = `4px`;
+    });
+    svg.addEventListener("mouseleave", () => (tip.hidden = true));
+    svg.addEventListener("click", (e) => {
+      const i = slotAt(e);
+      if (i === null) return;
+      state.hour = Math.floor(i / 4);
+      state.minute = (i % 4) * 15;
+      syncSegments();
+      scheduleRefresh();
+    });
+  }
+
+  /* ---------- render: gauge ---------- */
+  function renderGauge() {
+    const p = state.pred;
+    if (!p) return;
+    const svg = $("gauge");
+    svg.innerHTML = "";
+    const cx = 110, cy = 112, r = 88;
+    const arc = `M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}`;
+    svgEl("path", { d: arc, fill: "none", stroke: css("--panel-2"), "stroke-width": 14, "stroke-linecap": "round" }, svg);
+    const v = clamp(p.predicted_demand, 0, 1);
+    svgEl("path", { d: arc, fill: "none", stroke: css("--accent"), "stroke-width": 14, "stroke-linecap": "round", pathLength: 100, "stroke-dasharray": `${Math.max(v * 100, 0.8)} 100`, style: "transition: stroke-dasharray 0.7s cubic-bezier(0.16,1,0.3,1)" }, svg);
+    for (const t of [0.05, 0.15, 0.35]) {
+      const a = Math.PI * (1 - t);
+      svgEl("line", {
+        x1: cx + (r - 15) * Math.cos(a), y1: cy - (r - 15) * Math.sin(a),
+        x2: cx + (r + 11) * Math.cos(a), y2: cy - (r + 11) * Math.sin(a),
+        stroke: css("--muted"), "stroke-width": 1.2,
+      }, svg);
+    }
+    tween($("pred-val"), p.predicted_demand, 4);
+    $("pred-tier").textContent = `${p.intensity} congestion`;
+    const c = state.byGh.get(state.gh);
+    $("pred-ci").textContent = `[${fmt(p.lower_80, 3)}, ${fmt(p.upper_80, 3)}]`;
+    $("pred-road").textContent = state.road || (c ? c.road : "-");
+    $("pred-cluster").textContent = c ? `C${String(c.cluster).padStart(2, "0")}` : "-";
+    $("pred-coord").textContent = `${p.lat.toFixed(3)}, ${p.lon.toFixed(3)}`;
+    $("pred-lat").textContent = `${p.latency_ms.toFixed(1)} ms`;
+  }
+
+  /* ---------- render: drivers ---------- */
+  function renderDrivers() {
+    const p = state.pred;
+    if (!p) return;
+    const ul = $("drivers");
+    const items = [...p.top_drivers].sort((a, b) => Math.abs(b.impact) - Math.abs(a.impact));
+    const max = Math.max(...items.map((d) => Math.abs(d.impact)), 1e-6);
+    $("drv-sub").textContent = `City base ${fmt(p.base_demand, 3)} to ${fmt(p.predicted_demand, 4)}`;
+    if (!items.length) {
+      ul.innerHTML = `<li class="caption">No attributions returned for this cell.</li>`;
+      return;
+    }
+    ul.innerHTML = items
+      .map((d) => {
+        const w = (Math.abs(d.impact) / max) * 50;
+        return `<li class="driver">
+          <span class="driver-name" title="${d.label}">${d.label}</span>
+          <span class="driver-track"><span class="driver-bar ${d.impact >= 0 ? "pos" : "neg"}" style="width:${w}%"></span></span>
+          <span class="driver-val mono">${d.impact >= 0 ? "+" : ""}${fmt(d.impact)}</span>
+        </li>`;
+      })
+      .join("");
+  }
+
+  /* ---------- reliability + footer ---------- */
+  function renderReliability(meta) {
+    const rows = [
+      [`${(meta.conformal.calibrated_picp * 100).toFixed(1)}%`, "Interval coverage, target 80%"],
+      [fmt(meta.validation.temporal_forward_holdout.r2), "Forward holdout R2"],
+      [fmt(meta.validation.oof_5fold.r2), "Five fold R2"],
+      [`-${meta.spatial_autocorrelation.reduction_pct.toFixed(1)}%`, "Residual clustering (Moran's I)"],
+    ];
+    $("rel-grid").innerHTML = rows.map(([v, k]) => `<div class="k"><strong class="mono">${v}</strong><span class="caption">${k}</span></div>`).join("");
+    $("foot-model").textContent = `Traffic Demand Prediction v${meta.model_version}, ${meta.n_features} features, ${meta.n_geohashes.toLocaleString()} cells`;
+  }
+
+  /* ---------- boot ---------- */
+  async function boot() {
+    document.body.classList.add("is-loading");
+    try {
+      const [cfg, meta] = await Promise.all([api("/config"), api("/diagnostics")]);
+      for (const id of ["link-streamlit", "link-streamlit-2"]) $(id).href = cfg.streamlit_url;
+      state.diag = meta;
+      renderReliability(meta);
+
+      await loadSnapshot();
+      const list = $("gh-list");
+      list.innerHTML = state.cells
+        .map((c) => `<option value="${c.geohash}">${c.road}, C${String(c.cluster).padStart(2, "0")}</option>`)
+        .join("");
+      if (!state.gh) {
+        const streets = state.cells.filter((c) => c.road === "Street").sort((a, b) => b.hist - a.hist);
+        state.gh = (streets[0] || state.cells[0]).geohash;
+      }
+      $("gh-input").value = state.gh;
+      selectCellSilently();
+      await Promise.all([loadPrediction(), loadCurve()]);
+      clearError();
+      renderAll();
+    } catch (err) {
+      showError(`Could not reach the forecast API. ${err.message}`);
+    } finally {
+      document.body.classList.remove("is-loading");
+    }
+  }
+  function selectCellSilently() {
+    const c = state.byGh.get(state.gh);
+    $("gh-help").textContent = c ? `${c.road}, ${c.lanes} lanes, cluster C${String(c.cluster).padStart(2, "0")}` : "";
+  }
+
+  applyThemeIcon();
+  readRamp();
+  wireControls();
+  wireMap();
+  wireCurve();
+  syncSegments();
+  boot();
+})();

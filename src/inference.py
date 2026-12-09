@@ -306,6 +306,8 @@ class TrafficDemandPredictor:
                 "cluster",
                 "RoadType",
                 "NumberofLanes",
+                "LargeVehicles",
+                "Landmarks",
                 "hist_mean",
                 "hist_max",
             ]

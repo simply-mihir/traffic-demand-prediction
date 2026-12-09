@@ -8,7 +8,7 @@
 [![scikit-learn](https://img.shields.io/badge/scikit--learn-pipeline-F7931E?logo=scikitlearn&logoColor=white)](https://scikit-learn.org/)
 [![LightGBM](https://img.shields.io/badge/LightGBM-CQR%20%2B%20TreeSHAP-9ACD32)](https://lightgbm.readthedocs.io/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-REST%20microservice-009688?logo=fastapi&logoColor=white)](src/api.py)
-[![Pytest](https://img.shields.io/badge/pytest-12%20passing-0A9EDC?logo=pytest&logoColor=white)](tests/)
+[![Pytest](https://img.shields.io/badge/pytest-15%20passing-0A9EDC?logo=pytest&logoColor=white)](tests/)
 [![CI](https://github.com/simply-mihir/traffic-demand-prediction/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/simply-mihir/traffic-demand-prediction/actions/workflows/ci.yml)
 [![Docker](https://img.shields.io/badge/Docker-Compose%20ready-2496ED?logo=docker&logoColor=white)](docker-compose.yml)
 [![Demo](https://img.shields.io/badge/Live_Demo-Streamlit-FF4B4B?logo=streamlit&logoColor=white)](https://traffic-demand-prediction-simply-mihir.streamlit.app/)
@@ -53,6 +53,17 @@ Explore live model inference interactively — every control runs the fitted `Sp
 1. **Cell Forecaster & What-If Simulator** — 96-slot (15-min) Plotly forecast trajectory with 80% CQR uncertainty ribbon, roadway upgrade/weather override delta comparison, and live local **TreeSHAP** attribution chart.
 2. **City-Wide 3D Demand Grid** — Interactive **PyDeck** `ColumnLayer` scoring all **1,249 geohashes** simultaneously for any timestamp and weather scenario, paired with bottleneck corridor rankings.
 3. **Validation, Spatial & Drift Diagnostics** — Temporal forward-holdout vs OOF comparison, stacked ensemble Ridge weights, Moran's $I$ residual clustering reduction, and Day 48 → Day 49 PSI/KS regime-shift telemetry.
+
+### Corridor web console
+
+A second front end, **Corridor**, runs on live model data from the FastAPI service: a demand-flow bento (toggle road types in and out of the city total), a clickable map of all cells, a 24 hour forecast with the 80% interval, a congestion gauge, TreeSHAP drivers, and model reliability. It has light and dark themes and links to the Streamlit dashboard, which links back.
+
+```bash
+make api                      # serves the console at http://127.0.0.1:8000/console/
+make app                      # Streamlit dashboard at http://localhost:8501
+```
+
+Cross-links default to the local ports above. For hosted deployments set `STREAMLIT_URL` on the API service and `WEB_CONSOLE_URL` on the Streamlit app.
 
 *(Privacy-safe serving: `app/artifacts/` stores only fitted encoders, compressed trees, and aggregated location metadata — zero raw competition rows are exposed.)*
 

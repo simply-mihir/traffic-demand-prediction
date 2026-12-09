@@ -11,6 +11,7 @@ COPY src/ src/
 RUN pip install --no-cache-dir -e ".[boosting,app,api,dev]"
 
 COPY app/ app/
+COPY web/ web/
 COPY .streamlit/ .streamlit/
 COPY tests/ tests/
 

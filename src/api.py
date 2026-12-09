@@ -6,15 +6,21 @@ Endpoints:
 - ``POST /predict``                        Single-query point + 80% CQR interval + TreeSHAP drivers
 - ``POST /predict/batch``                  Vectorized batch inference (up to 2,000 rows)
 - ``GET  /locations/{geohash}/trajectory`` 96-slot (15-min) 24-hour demand curve
+- ``GET  /city/snapshot``                  All-cell demand scoring for one time slot and weather
+- ``GET  /config``                         Cross-links between the web console and the Streamlit app
+- ``/console``                             Static web console (served from ``web/``)
 """
 
 from __future__ import annotations
 
+import os
 from functools import lru_cache
+from pathlib import Path as FsPath
 from typing import Any, Literal
 
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Path, Query
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
 from src.inference import TrafficDemandPredictor, classify_intensity
@@ -225,3 +231,68 @@ def location_trajectory(
         "location_stats": defaults,
         "slots": curve.round(5).to_dict(orient="records"),
     }
+
+
+@lru_cache(maxsize=256)
+def _city_snapshot_rows(
+    hour: int, minute: int, weather: str, temperature: float, road_override: str | None
+) -> list[dict[str, Any]]:
+    snap = get_predictor().predict_city_snapshot(
+        hour=hour,
+        minute=minute,
+        weather=weather,
+        temperature=temperature,
+        road_override=road_override,
+    )
+    out = snap.rename(
+        columns={
+            "RoadType": "road",
+            "NumberofLanes": "lanes",
+            "LargeVehicles": "large",
+            "Landmarks": "marks",
+            "predicted": "pred",
+            "lower_80": "lo",
+            "upper_80": "hi",
+            "hist_mean": "hist",
+        }
+    )[
+        [
+            "geohash",
+            "lat",
+            "lon",
+            "cluster",
+            "road",
+            "lanes",
+            "large",
+            "marks",
+            "pred",
+            "lo",
+            "hi",
+            "hist",
+        ]
+    ]
+    return out.round(5).to_dict(orient="records")
+
+
+@app.get("/city/snapshot", tags=["Inference"])
+def city_snapshot(
+    hour: int = Query(8, ge=0, le=23),
+    minute: int = Query(30, ge=0, le=59),
+    weather: Literal["Foggy", "Rainy", "Snowy", "Sunny"] = "Sunny",
+    temperature: float = Query(24.0, ge=-30.0, le=55.0),
+    road_override: Literal["Highway", "Residential", "Street"] | None = None,
+) -> dict[str, Any]:
+    """Score every catalogued geohash at one time slot under one weather scenario."""
+    rows = _city_snapshot_rows(hour, minute, weather, round(temperature, 1), road_override)
+    return {"timestamp": f"{hour:02d}:{minute:02d}", "n_cells": len(rows), "cells": rows}
+
+
+@app.get("/config", tags=["System"])
+def console_config() -> dict[str, str]:
+    """Where the sibling Streamlit dashboard lives (override with ``STREAMLIT_URL``)."""
+    return {"streamlit_url": os.environ.get("STREAMLIT_URL", "http://localhost:8501")}
+
+
+_WEB_DIR = FsPath(__file__).resolve().parents[1] / "web"
+if _WEB_DIR.is_dir():
+    app.mount("/console", StaticFiles(directory=_WEB_DIR, html=True), name="console")

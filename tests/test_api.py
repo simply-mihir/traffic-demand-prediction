@@ -81,3 +81,26 @@ def test_validation_rejects_invalid_geohash_and_hour() -> None:
 
     r_bad_hr = client.post("/predict", json={"geohash": "qp02zt", "hour": 27, "minute": 0})
     assert r_bad_hr.status_code == 422
+
+
+def test_city_snapshot_scores_every_cell() -> None:
+    r = client.get("/city/snapshot", params={"hour": 8, "minute": 30, "weather": "Rainy"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["timestamp"] == "08:30"
+    assert body["n_cells"] == len(body["cells"]) > 1000
+    cell = body["cells"][0]
+    assert {"geohash", "lat", "lon", "road", "pred", "lo", "hi", "large", "marks"} <= set(cell)
+    assert cell["lo"] <= cell["pred"] <= cell["hi"]
+
+
+def test_city_snapshot_rejects_bad_weather() -> None:
+    assert client.get("/city/snapshot", params={"weather": "Hail"}).status_code == 422
+
+
+def test_config_and_console_are_served(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.setenv("STREAMLIT_URL", "https://example.test/dash")
+    assert client.get("/config").json() == {"streamlit_url": "https://example.test/dash"}
+    page = client.get("/console/")
+    assert page.status_code == 200
+    assert "Streamlit dashboard" in page.text

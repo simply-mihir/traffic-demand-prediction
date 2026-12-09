@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Corridor · Traffic Demand Console</title>
+  <meta name="description" content="Live spatio-temporal traffic demand forecasting across 1,249 geohash cells, with calibrated 80% intervals and exact TreeSHAP drivers." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css" />
+  <link rel="stylesheet" href="styles.css?v=2" />
+  <script>
+    (function () {
+      var saved = localStorage.getItem("corridor-theme");
+      var dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+      document.documentElement.dataset.theme = saved || (dark ? "dark" : "light");
+    })();
+  </script>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <a class="brand" href="./" aria-label="Corridor home">
+        <i class="ph ph-path" aria-hidden="true"></i>
+        <span>CORRIDOR</span>
+      </a>
+      <nav class="tabs" aria-label="Primary">
+        <a class="tab is-active" href="./" aria-current="page">Console</a>
+        <a class="tab" href="../docs" target="_blank" rel="noopener">API reference</a>
+        <a class="tab" id="link-repo" href="https://github.com/simply-mihir/traffic-demand-prediction" target="_blank" rel="noopener">Source</a>
+      </nav>
+      <div class="topbar-actions">
+        <button class="icon-btn" id="theme-toggle" type="button" aria-label="Switch colour theme">
+          <i class="ph ph-sun" aria-hidden="true"></i>
+        </button>
+        <a class="btn btn-primary" id="link-streamlit" href="http://localhost:8501" target="_blank" rel="noopener">
+          Streamlit dashboard <i class="ph ph-arrow-up-right" aria-hidden="true"></i>
+        </a>
+      </div>
+    </header>
+
+    <div class="banner" id="error-banner" role="alert" hidden>
+      <span id="error-text">The API did not respond.</span>
+      <button class="btn btn-ghost" id="retry" type="button">Retry</button>
+    </div>
+
+    <main class="grid" id="main">
+      <!-- Demand flow -->
+      <section class="tile tile-flow" aria-labelledby="flow-title">
+        <div class="tile-head">
+          <h1 class="display" id="flow-title">DEMAND<br />FLOW</h1>
+          <div class="meta-pill" id="flow-meta">Scoring cells</div>
+        </div>
+        <div class="flow" id="flow">
+          <div class="flow-source">
+            <span class="flow-source-label">CITY MEAN</span>
+            <strong class="mono" id="flow-mean">0.0000</strong>
+            <i class="ph ph-path flow-source-icon" aria-hidden="true"></i>
+          </div>
+          <svg class="flow-svg" id="flow-svg" aria-hidden="true"></svg>
+          <ul class="ports" id="ports"></ul>
+        </div>
+        <div class="flow-foot">
+          <div>
+            <div class="stat-big mono" id="slot-big">08:30</div>
+            <div class="caption">Selected 15 minute slot</div>
+          </div>
+          <div class="foot-metric">
+            <div class="mono foot-value" id="p95">0.000</div>
+            <div class="caption">95th percentile cell</div>
+          </div>
+          <div class="foot-metric">
+            <div class="mono foot-value" id="hot-count">0</div>
+            <div class="caption">High or severe cells</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Cell map -->
+      <section class="tile tile-map" aria-labelledby="map-title">
+        <div class="tile-head tight">
+          <h2 class="label" id="map-title">CELL MAP</h2>
+          <div class="legend" aria-hidden="true"><span>low</span><i class="ramp"></i><span>high</span></div>
+        </div>
+        <div class="map-wrap">
+          <svg id="map" role="img" aria-label="Scatter map of all geohash cells coloured by predicted demand. Select a cell to inspect it."></svg>
+          <div class="tooltip" id="map-tip" hidden></div>
+        </div>
+        <p class="caption map-caption" id="map-caption">Select any cell to forecast it.</p>
+      </section>
+
+      <!-- Scenario -->
+      <section class="tile tile-scenario" aria-labelledby="scn-title">
+        <h2 class="label" id="scn-title">SCENARIO</h2>
+        <div class="field">
+          <label for="gh-input">Geohash cell</label>
+          <input id="gh-input" class="input mono" list="gh-list" autocomplete="off" spellcheck="false" />
+          <datalist id="gh-list"></datalist>
+          <div class="help" id="gh-help">Type or pick one of the catalogued cells.</div>
+        </div>
+        <div class="field">
+          <label for="hour">Hour <output id="hour-out" class="mono">08</output></label>
+          <input id="hour" type="range" min="0" max="23" step="1" value="8" />
+        </div>
+        <div class="field">
+          <span class="field-label" id="min-label">Minute bucket</span>
+          <div class="seg" role="radiogroup" aria-labelledby="min-label" id="seg-minute">
+            <button type="button" role="radio" data-v="0">00</button>
+            <button type="button" role="radio" data-v="15">15</button>
+            <button type="button" role="radio" data-v="30" aria-checked="true">30</button>
+            <button type="button" role="radio" data-v="45">45</button>
+          </div>
+        </div>
+        <div class="field">
+          <span class="field-label" id="wx-label">Weather</span>
+          <div class="seg seg-icons" role="radiogroup" aria-labelledby="wx-label" id="seg-weather">
+            <button type="button" role="radio" data-v="Sunny" aria-checked="true"><i class="ph ph-sun" aria-hidden="true"></i>Sunny</button>
+            <button type="button" role="radio" data-v="Foggy"><i class="ph ph-cloud-fog" aria-hidden="true"></i>Foggy</button>
+            <button type="button" role="radio" data-v="Rainy"><i class="ph ph-cloud-rain" aria-hidden="true"></i>Rainy</button>
+            <button type="button" role="radio" data-v="Snowy"><i class="ph ph-snowflake" aria-hidden="true"></i>Snowy</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="temp">Temperature <output id="temp-out" class="mono">24.0 °C</output></label>
+          <input id="temp" type="range" min="-5" max="45" step="0.5" value="24" />
+        </div>
+        <div class="field">
+          <label for="road">Road simulation</label>
+          <select id="road" class="input">
+            <option value="">Actual per-cell roads</option>
+            <option value="Highway">Treat every cell as Highway</option>
+            <option value="Street">Treat every cell as Street</option>
+            <option value="Residential">Treat every cell as Residential</option>
+          </select>
+        </div>
+      </section>
+
+      <!-- Forecast -->
+      <section class="tile tile-curve" aria-labelledby="curve-title">
+        <div class="tile-head tight">
+          <h2 class="label" id="curve-title">24 HOUR FORECAST</h2>
+          <div class="caption mono" id="curve-cell">no cell</div>
+        </div>
+        <div class="curve-wrap">
+          <svg id="curve" role="img" aria-label="Forecast demand across 96 fifteen minute slots with an 80 percent interval band"></svg>
+          <div class="tooltip" id="curve-tip" hidden></div>
+        </div>
+        <div class="curve-foot">
+          <div><span class="caption">Peak</span><strong class="mono" id="peak">-</strong></div>
+          <div><span class="caption">Trough</span><strong class="mono" id="trough">-</strong></div>
+          <div><span class="caption">Day mean</span><strong class="mono" id="daymean">-</strong></div>
+          <div class="hint caption">Click the curve to jump to a slot.</div>
+        </div>
+      </section>
+
+      <!-- Prediction gauge -->
+      <section class="tile tile-gauge" aria-labelledby="gauge-title">
+        <h2 class="label" id="gauge-title">PREDICTED DEMAND</h2>
+        <div class="gauge-wrap">
+          <svg id="gauge" viewBox="0 0 220 128" role="img" aria-label="Gauge of predicted demand"></svg>
+          <div class="gauge-read">
+            <strong class="mono" id="pred-val">0.0000</strong>
+            <span class="tier" id="pred-tier">-</span>
+          </div>
+        </div>
+        <dl class="kv">
+          <div><dt>80% interval</dt><dd class="mono" id="pred-ci">-</dd></div>
+          <div><dt>Road</dt><dd id="pred-road">-</dd></div>
+          <div><dt>Cluster</dt><dd class="mono" id="pred-cluster">-</dd></div>
+          <div><dt>Coordinates</dt><dd class="mono" id="pred-coord">-</dd></div>
+          <div><dt>Latency</dt><dd class="mono" id="pred-lat">-</dd></div>
+        </dl>
+      </section>
+
+      <!-- Drivers -->
+      <section class="tile tile-drivers" aria-labelledby="drv-title">
+        <div class="tile-head tight">
+          <h2 class="label" id="drv-title">WHAT MOVES THIS FORECAST</h2>
+          <div class="caption" id="drv-sub">Exact TreeSHAP attributions</div>
+        </div>
+        <ul class="drivers" id="drivers"></ul>
+      </section>
+
+      <!-- Reliability -->
+      <section class="tile tile-rel" aria-labelledby="rel-title">
+        <h2 class="label" id="rel-title">MODEL RELIABILITY</h2>
+        <div class="rel-grid" id="rel-grid"></div>
+        <a class="btn btn-ghost rel-link" id="link-streamlit-2" href="http://localhost:8501" target="_blank" rel="noopener">
+          Full diagnostics in Streamlit <i class="ph ph-arrow-up-right" aria-hidden="true"></i>
+        </a>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <span id="foot-model">Traffic Demand Prediction</span>
+      <span>Served by FastAPI. Compressed trees and fitted encoders only, no raw rows.</span>
+    </footer>
+  </div>
+  <script src="app.js?v=3" defer></script>
+</body>
+</html>

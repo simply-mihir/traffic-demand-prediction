@@ -6,6 +6,7 @@ inference with exact TreeSHAP explanations across 1,249 urban geohash cells.
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -278,6 +279,21 @@ CSS = """
         text-decoration: none;
     }
     .sb-link:hover { text-decoration: underline; }
+    .console-link {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        margin-top: 10px;
+        padding: 8px 14px;
+        border-radius: 8px;
+        border: 1px solid var(--border-accent);
+        color: var(--accent-bright) !important;
+        font-size: 0.8rem;
+        font-weight: 600;
+        text-decoration: none;
+        background: rgba(20, 184, 166, 0.08);
+    }
+    .console-link:hover { background: rgba(20, 184, 166, 0.16); }
 
     .footer-note {
         margin-top: 36px;
@@ -297,6 +313,8 @@ st.markdown(CSS, unsafe_allow_html=True)
 
 
 REPO_URL = "https://github.com/simply-mihir/traffic-demand-prediction"
+# The sibling web console is served by the FastAPI service (make api, then /console/).
+WEB_CONSOLE_URL = os.environ.get("WEB_CONSOLE_URL", "http://localhost:8000/console/")
 
 
 @st.cache_resource
@@ -463,6 +481,7 @@ with st.sidebar:
     )
 
     st.markdown(
+        f'<a class="sb-link" href="{WEB_CONSOLE_URL}" target="_blank" rel="noopener">Open web console ↗</a><br/>'
         f'<a class="sb-link" href="{REPO_URL}" target="_blank" rel="noopener">View on GitHub ↗</a>',
         unsafe_allow_html=True,
     )
@@ -524,6 +543,8 @@ st.markdown(
             engine <strong>LightGBM v{meta["model_version"]}</strong> ·
             features <strong>{meta["n_features"]}</strong> ·
             latency <strong>{live["latency_ms"]:.1f} ms</strong>
+            <br />
+            <a class="console-link" href="{WEB_CONSOLE_URL}" target="_blank" rel="noopener">Open web console ↗</a>
         </div>
     </div>
     """,
