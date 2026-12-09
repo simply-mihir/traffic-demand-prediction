@@ -31,3 +31,5 @@ catboost_info/
 .ruff_cache/
 .mypy_cache/
 .pytest_cache/
+
+dist/
