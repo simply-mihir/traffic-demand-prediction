@@ -20,6 +20,7 @@ from typing import Any, Literal
 
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Path, Query
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
@@ -117,6 +118,21 @@ app = FastAPI(
         "Conformalized Quantile Regression (80% CQR intervals) and exact TreeSHAP explanations."
     ),
     version="5.0.0",
+)
+
+
+# The console may be hosted on GitHub Pages while the API runs elsewhere. The API is
+# read-only and holds no user data, so cross-origin GET and POST are allowed for the
+# configured origins (override with CORS_ORIGINS, comma separated).
+_ORIGINS = [
+    o.strip()
+    for o in os.environ.get(
+        "CORS_ORIGINS", "https://simply-mihir.github.io,http://localhost:8000,http://127.0.0.1:8000"
+    ).split(",")
+    if o.strip()
+]
+app.add_middleware(
+    CORSMiddleware, allow_origins=_ORIGINS, allow_methods=["GET", "POST"], allow_headers=["*"]
 )
 
 

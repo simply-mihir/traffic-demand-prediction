@@ -2,7 +2,14 @@
 (() => {
   "use strict";
 
-  const API = new URL("../", window.location.href).pathname.replace(/\/$/, "");
+  // API base: ?api=URL, then window.CORRIDOR_API from config.js, then same origin
+  // (the FastAPI service serves this folder at /console/). On GitHub Pages there is
+  // no same-origin API, so a hosted API URL must be configured.
+  const fromQuery = new URLSearchParams(window.location.search).get("api");
+  const configured = (fromQuery || window.CORRIDOR_API || "").replace(/\/$/, "");
+  const onStaticHost = window.location.hostname.endsWith("github.io");
+  const API = configured || new URL("../", window.location.href).pathname.replace(/\/$/, "");
+  const NO_API = !configured && onStaticHost;
   const ROADS = ["Highway", "Street", "Residential"];
   const SVGNS = "http://www.w3.org/2000/svg";
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -542,10 +549,17 @@
 
   /* ---------- boot ---------- */
   async function boot() {
+    if (NO_API) {
+      showError(
+        "No forecast API is configured for this static page. Set window.CORRIDOR_API in config.js or open this page with ?api=https://your-api-host."
+      );
+      return;
+    }
     document.body.classList.add("is-loading");
     try {
       const [cfg, meta] = await Promise.all([api("/config"), api("/diagnostics")]);
       for (const id of ["link-streamlit", "link-streamlit-2"]) $(id).href = cfg.streamlit_url;
+      if (configured) $("link-docs").href = `${configured}/docs`;
       state.diag = meta;
       renderReliability(meta);
 

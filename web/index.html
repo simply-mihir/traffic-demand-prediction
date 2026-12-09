@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css" />
-  <link rel="stylesheet" href="styles.css?v=2" />
+  <link rel="stylesheet" href="styles.css?v=4" />
   <script>
     (function () {
       var saved = localStorage.getItem("corridor-theme");
@@ -27,14 +27,14 @@
       </a>
       <nav class="tabs" aria-label="Primary">
         <a class="tab is-active" href="./" aria-current="page">Console</a>
-        <a class="tab" href="../docs" target="_blank" rel="noopener">API reference</a>
+        <a class="tab" id="link-docs" href="../docs" target="_blank" rel="noopener">API reference</a>
         <a class="tab" id="link-repo" href="https://github.com/simply-mihir/traffic-demand-prediction" target="_blank" rel="noopener">Source</a>
       </nav>
       <div class="topbar-actions">
         <button class="icon-btn" id="theme-toggle" type="button" aria-label="Switch colour theme">
           <i class="ph ph-sun" aria-hidden="true"></i>
         </button>
-        <a class="btn btn-primary" id="link-streamlit" href="http://localhost:8501" target="_blank" rel="noopener">
+        <a class="btn btn-primary" id="link-streamlit" href="https://traffic-demand-prediction-simply-mihir.streamlit.app/" target="_blank" rel="noopener">
           Streamlit dashboard <i class="ph ph-arrow-up-right" aria-hidden="true"></i>
         </a>
       </div>
@@ -186,7 +186,7 @@
       <section class="tile tile-rel" aria-labelledby="rel-title">
         <h2 class="label" id="rel-title">MODEL RELIABILITY</h2>
         <div class="rel-grid" id="rel-grid"></div>
-        <a class="btn btn-ghost rel-link" id="link-streamlit-2" href="http://localhost:8501" target="_blank" rel="noopener">
+        <a class="btn btn-ghost rel-link" id="link-streamlit-2" href="https://traffic-demand-prediction-simply-mihir.streamlit.app/" target="_blank" rel="noopener">
           Full diagnostics in Streamlit <i class="ph ph-arrow-up-right" aria-hidden="true"></i>
         </a>
       </section>
@@ -197,6 +197,7 @@
       <span>Served by FastAPI. Compressed trees and fitted encoders only, no raw rows.</span>
     </footer>
   </div>
-  <script src="app.js?v=3" defer></script>
+  <script src="config.js"></script>
+  <script src="app.js?v=4" defer></script>
 </body>
 </html>

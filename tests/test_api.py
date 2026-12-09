@@ -104,3 +104,8 @@ def test_config_and_console_are_served(monkeypatch) -> None:  # type: ignore[no-
     page = client.get("/console/")
     assert page.status_code == 200
     assert "Streamlit dashboard" in page.text
+
+
+def test_cors_allows_the_github_pages_origin() -> None:
+    r = client.get("/health", headers={"Origin": "https://simply-mihir.github.io"})
+    assert r.headers.get("access-control-allow-origin") == "https://simply-mihir.github.io"
