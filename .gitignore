@@ -29,3 +29,5 @@ Dockerfile.bak
 !assets/*.png
 catboost_info/
 .ruff_cache/
+.mypy_cache/
+.pytest_cache/

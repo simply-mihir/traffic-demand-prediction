@@ -76,6 +76,8 @@ def main() -> None:
                 "TEST_PATH": str(test_path),
                 "SAMPLE_PATH": str(sample_path),
                 "OUT_PATH": str(out_path),
+                "N_ESTIMATORS": "300",
+                "SEEDS": "42",
             }
         )
         subprocess.run([sys.executable, "src/solution.py"], check=True, env=env)

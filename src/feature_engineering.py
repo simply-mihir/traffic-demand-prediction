@@ -1,20 +1,56 @@
-# Core feature engineering (the 90.3 feature set, calibration removed) + heavy-model ensemble.
+"""Stateful, leak-free spatio-temporal feature engineering pipeline.
+
+Provides ``SpatioTemporalFeatureBuilder`` (scikit-learn compatible ``fit`` / ``transform`` /
+``fit_transform``) so training, batch evaluation, FastAPI serving, and the Streamlit
+dashboard execute the exact same feature transformations with zero train-serve skew
+and zero out-of-fold target leakage.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
 import numpy as np
 import pandas as pd
-import warnings
+from sklearn.base import BaseEstimator, TransformerMixin
+from sklearn.cluster import KMeans
 from sklearn.model_selection import KFold
+from sklearn.neighbors import NearestNeighbors
 
-warnings.filterwarnings("ignore")
 SEED = 42
 
 _B32 = "0123456789bcdefghjkmnpqrstuvwxyz"
 _DEC = {c: i for i, c in enumerate(_B32)}
 
+TE_SPECS: list[list[str]] = [
+    ["geohash"],
+    ["geohash", "hour"],
+    ["geohash", "mod"],
+    ["gh4"],
+    ["gh4", "hour"],
+    ["RoadType"],
+    ["Weather"],
+    ["geohash", "RoadType"],
+    ["gh5", "hour"],
+    ["RoadType", "hour"],
+    ["Weather", "hour"],
+]
 
-def gh_decode(gh: str) -> tuple:
-    """Decode a geohash6 string to (latitude, longitude) coordinates."""
+RAW_CAT_SOURCE_COLS: list[str] = [
+    "geohash",
+    "gh4",
+    "gh5",
+    "RoadType",
+    "Weather",
+    "LargeVehicles",
+    "Landmarks",
+]
+
+
+def gh_decode(gh: str) -> tuple[float, float]:
+    """Decode a geohash string into ``(latitude, longitude)``."""
     if not isinstance(gh, str) or not gh:
-        return (np.nan, np.nan)
+        return (float("nan"), float("nan"))
     lat, lon, is_lon = [-90.0, 90.0], [-180.0, 180.0], True
     for ch in gh.lower():
         cd = _DEC.get(ch)
@@ -22,261 +58,514 @@ def gh_decode(gh: str) -> tuple:
             continue
         for mask in (16, 8, 4, 2, 1):
             if is_lon:
-                mid = (lon[0] + lon[1]) / 2
-                lon[0 if cd & mask else 1] = mid
+                mid = (lon[0] + lon[1]) / 2.0
+                lon[0 if (cd & mask) else 1] = mid
             else:
-                mid = (lat[0] + lat[1]) / 2
-                lat[0 if cd & mask else 1] = mid
+                mid = (lat[0] + lat[1]) / 2.0
+                lat[0 if (cd & mask) else 1] = mid
             is_lon = not is_lon
-    return ((lat[0] + lat[1]) / 2, (lon[0] + lon[1]) / 2)
+    return ((lat[0] + lat[1]) / 2.0, (lon[0] + lon[1]) / 2.0)
 
 
-def mod_of(t):
-    h, m = str(t).split(":")
-    return int(h) * 60 + int(m)
+def mod_of(ts: Any) -> int:
+    """Convert an ``H:M`` timestamp string into integer minutes-of-day ``[0, 1439]``."""
+    parts = str(ts).strip().split(":")
+    h = int(parts[0])
+    m = int(parts[1]) if len(parts) > 1 else 0
+    return h * 60 + m
+
+
+def mkkey(df: pd.DataFrame, cols: list[str]) -> pd.Series:
+    """Concatenate columns with ``|`` separator for composite target encoding keys."""
+    s = df[cols[0]].fillna("__MISSING__").astype(str)
+    for col in cols[1:]:
+        s = s + "|" + df[col].fillna("__MISSING__").astype(str)
+    return s
+
+
+def _fit_smoothed_te_map(
+    keys: pd.Series, y: pd.Series, gm: float, smoothing: float
+) -> dict[str, float]:
+    stats = pd.DataFrame({"k": keys.values, "y": y.values}).groupby("k")["y"].agg(["mean", "count"])
+    smoothed = (stats["mean"] * stats["count"] + gm * smoothing) / (stats["count"] + smoothing)
+    return {str(k): float(v) for k, v in smoothed.items()}
 
 
 def kfold_te(
     ktr: pd.Series,
     kte: pd.Series,
     y: pd.Series,
-    folds: list,
+    folds: list[tuple[np.ndarray, np.ndarray]],
     sm: float = 10.0,
-) -> tuple:
-    """Leak-free K-fold target encoding with Bayesian smoothing.
+) -> tuple[np.ndarray, np.ndarray]:
+    """Leak-free K-fold target encoding with Bayesian shrinkage toward fold mean."""
+    oof = np.full(len(ktr), np.nan, dtype=float)
+    ktr_reset = ktr.reset_index(drop=True)
+    kte_reset = kte.reset_index(drop=True)
+    y_reset = y.reset_index(drop=True)
 
-    Computes the smoothed mean of the target for each key value, using
-    out-of-fold estimates for training rows (prevents target leakage)
-    and full-data estimates for test rows.
+    for tr_idx, va_idx in folds:
+        fold_gm = float(y_reset.iloc[tr_idx].mean())
+        mapping = _fit_smoothed_te_map(ktr_reset.iloc[tr_idx], y_reset.iloc[tr_idx], fold_gm, sm)
+        oof[va_idx] = ktr_reset.iloc[va_idx].map(mapping).fillna(fold_gm).to_numpy(dtype=float)
 
-    Args:
-        ktr:   String keys for training rows.
-        kte:   String keys for test rows.
-        y:     Target values (aligned with ktr).
-        folds: K-fold split indices.
-        sm:    Smoothing factor (higher = more shrinkage toward global mean).
+    full_gm = float(y_reset.mean())
+    oof = np.where(np.isnan(oof), full_gm, oof)
+    full_map = _fit_smoothed_te_map(ktr_reset, y_reset, full_gm, sm)
+    test_enc = kte_reset.map(full_map).fillna(full_gm).to_numpy(dtype=float)
+    return oof, test_enc
 
-    Returns:
-        Tuple of (train_encoded, test_encoded) arrays.
+
+def _prepare_enriched_raw(df: pd.DataFrame) -> pd.DataFrame:
+    """Create normalized intermediate columns needed by encoders and lookups."""
+    out = pd.DataFrame(index=range(len(df)))
+    out["geohash"] = df["geohash"].fillna("").astype(str).to_numpy()
+    out["gh4"] = pd.Series(out["geohash"]).str.slice(0, 4).to_numpy()
+    out["gh5"] = pd.Series(out["geohash"]).str.slice(0, 5).to_numpy()
+    mod = df["timestamp"].map(mod_of).to_numpy(dtype=int)
+    out["mod"] = mod
+    out["hour"] = mod // 60
+    out["minute"] = mod % 60
+    out["slot"] = mod // 15
+    day = pd.to_numeric(df["day"], errors="coerce").fillna(49).to_numpy(dtype=int)
+    out["day"] = day
+    out["RoadType"] = df["RoadType"].fillna("Unknown").astype(str).replace("", "Unknown").to_numpy()
+    out["Weather"] = df["Weather"].fillna("Unknown").astype(str).replace("", "Unknown").to_numpy()
+    out["LargeVehicles"] = (
+        df["LargeVehicles"]
+        .fillna("Unknown")
+        .astype(str)
+        .str.strip()
+        .replace("", "Unknown")
+        .to_numpy()
+    )
+    out["Landmarks"] = (
+        df["Landmarks"].fillna("Unknown").astype(str).str.strip().replace("", "Unknown").to_numpy()
+    )
+    out["NumberofLanes"] = pd.to_numeric(df["NumberofLanes"], errors="coerce").to_numpy(dtype=float)
+    out["Temperature"] = pd.to_numeric(df["Temperature"], errors="coerce").to_numpy(dtype=float)
+    return out
+
+
+class SpatioTemporalFeatureBuilder(BaseEstimator, TransformerMixin):
+    """Stateful, zero-leakage spatio-temporal feature transformer.
+
+    Learns consistent categorical vocabularies, K-means spatial clusters (``k=30``),
+    Bayesian-smoothed multi-granularity target encodings, denoised reference-day
+    demand profiles + temporal lags, night-window day calibration factors, and
+    ``k``-nearest geohash neighbour spillover features.
+
+    During ``fit_transform(train_df, y)``, every target-dependent feature on fold
+    validation rows is computed strictly from that fold's training split (preventing
+    target leakage). During ``transform(new_df)``, full-training fitted statistics
+    are applied identically to batch DataFrames or single-row real-time requests.
     """
-    gm = y.mean()
-    oof = pd.Series(np.nan, index=ktr.index)
-    for tr, va in folds:
-        s = (
-            pd.DataFrame({"k": ktr.iloc[tr], "y": y.iloc[tr]})
-            .groupby("k")["y"]
-            .agg(["mean", "count"])
+
+    def __init__(
+        self,
+        n_splits: int = 5,
+        smoothing: float = 10.0,
+        n_clusters: int = 30,
+        n_neighbors: int = 6,
+        include_raw_categoricals: bool = False,
+        include_calibration: bool = True,
+        random_state: int = SEED,
+    ) -> None:
+        self.n_splits = n_splits
+        self.smoothing = smoothing
+        self.n_clusters = n_clusters
+        self.n_neighbors = n_neighbors
+        self.include_raw_categoricals = include_raw_categoricals
+        self.include_calibration = include_calibration
+        self.random_state = random_state
+
+    def _fit_target_state(
+        self,
+        raw: pd.DataFrame,
+        y: pd.Series,
+        neigh_map: dict[str, list[str]],
+    ) -> dict[str, Any]:
+        """Fit all target-dependent lookup dictionaries on a given subset ``(raw, y)``."""
+        gm = float(y.mean()) if len(y) > 0 else 0.0
+        te_maps: dict[str, dict[str, float]] = {}
+        for cols in TE_SPECS:
+            name = "te_" + "_".join(cols)
+            te_maps[name] = _fit_smoothed_te_map(mkkey(raw, cols), y, gm, self.smoothing)
+
+        days = sorted(raw["day"].unique())
+        ref_day = int(days[0]) if len(days) > 0 else 48
+        rec_day = int(days[-1]) if len(days) > 1 else ref_day
+
+        df_y = raw.assign(_y=y.to_numpy(dtype=float))
+        gh_mean = {str(k): float(v) for k, v in df_y.groupby("geohash")["_y"].mean().items()}
+        d_rec = df_y[df_y["day"] == rec_day]
+        rec_mean = {str(k): float(v) for k, v in d_rec.groupby("geohash")["_y"].mean().items()}
+
+        # Reference-day denoised profile and raw slot map
+        d_ref = df_y[df_y["day"] == ref_day]
+        if len(d_ref) == 0:
+            d_ref = df_y
+        prof_series = d_ref.groupby(["geohash", "mod"])["_y"].mean()
+        prof_raw = {(str(g), int(m)): float(v) for (g, m), v in prof_series.items()}
+
+        if len(prof_series) > 0:
+            piv = prof_series.unstack("mod").sort_index(axis=1)
+            p_t = piv.T.sort_index()
+            sm_incl_df = p_t.rolling(5, center=True, min_periods=1).mean().T
+            prof_smooth = {(str(g), int(m)): float(v) for (g, m), v in sm_incl_df.stack().items()}
+        else:
+            prof_smooth = {}
+
+        # Night-window day-level calibration factor per (day, gh5)
+        night = df_y[df_y["mod"] <= 120]
+        night_ref = night[night["day"] == ref_day]
+        g_ref = float(night_ref["_y"].mean()) if len(night_ref) > 0 else gm
+        if not np.isfinite(g_ref) or g_ref <= 1e-9:
+            g_ref = max(gm, 1e-4)
+
+        reg_ref = {str(k): float(v) for k, v in night_ref.groupby("gh5")["_y"].mean().items()}
+        d_glob = {int(k): float(v) for k, v in night.groupby("day")["_y"].mean().items()}
+        reg_day_stats = night.groupby(["day", "gh5"])["_y"].agg(["mean", "count"])
+        reg_day = {
+            (int(d), str(g5)): (float(row["mean"]), int(row["count"]))
+            for (d, g5), row in reg_day_stats.iterrows()
+        }
+
+        # Spatial neighbour slot demand from reference observations
+        slot_demand = {
+            (str(g), int(s)): float(v)
+            for (g, s), v in df_ref_for_slots(d_ref, df_y)
+            .groupby(["geohash", "slot"])["_y"]
+            .mean()
+            .items()
+        }
+
+        return {
+            "global_mean": gm,
+            "ref_day": ref_day,
+            "rec_day": rec_day,
+            "te_maps": te_maps,
+            "gh_mean": gh_mean,
+            "rec_mean": rec_mean,
+            "prof_raw": prof_raw,
+            "prof_smooth": prof_smooth,
+            "g_ref": g_ref,
+            "reg_ref": reg_ref,
+            "d_glob": d_glob,
+            "reg_day": reg_day,
+            "slot_demand": slot_demand,
+            "neigh_map": neigh_map,
+        }
+
+    def _fit_structural_state(self, raw: pd.DataFrame) -> None:
+        """Fit target-independent vocabularies, coordinates, clusters, and k-NN graph."""
+        self.cat_vocabs_: dict[str, dict[str, int]] = {}
+        for col, feat_name in [
+            ("geohash", "gh_code"),
+            ("gh4", "gh_pre4"),
+            ("gh5", "gh_pre5"),
+            ("RoadType", "RoadType"),
+            ("Weather", "Weather"),
+        ]:
+            uniq = sorted(set(raw[col].astype(str).tolist()))
+            self.cat_vocabs_[feat_name] = {val: idx for idx, val in enumerate(uniq)}
+
+        self.lanes_median_ = (
+            float(np.nanmedian(raw["NumberofLanes"]))
+            if not np.all(np.isnan(raw["NumberofLanes"]))
+            else 2.0
         )
-        smv = (s["mean"] * s["count"] + gm * sm) / (s["count"] + sm)
-        oof.iloc[va] = ktr.iloc[va].map(smv).values
-    oof = oof.fillna(gm)
-    f = pd.DataFrame({"k": ktr, "y": y}).groupby("k")["y"].agg(["mean", "count"])
-    smf = (f["mean"] * f["count"] + gm * sm) / (f["count"] + sm)
-    return oof.values, kte.map(smf).fillna(gm).values
+        self.temp_median_ = (
+            float(np.nanmedian(raw["Temperature"]))
+            if not np.all(np.isnan(raw["Temperature"]))
+            else 22.0
+        )
+
+        unique_gh = sorted(g for g in set(raw["geohash"].tolist()) if g)
+        self.coord_cache_: dict[str, tuple[float, float]] = {g: gh_decode(g) for g in unique_gh}
+        coords = np.array([self.coord_cache_[g] for g in unique_gh], dtype=float)
+
+        valid_mask = np.isfinite(coords).all(axis=1)
+        valid_gh = [g for g, ok in zip(unique_gh, valid_mask) if ok]
+        valid_coords = coords[valid_mask]
+
+        if len(valid_coords) >= 2:
+            k_clusters = min(self.n_clusters, len(valid_coords))
+            km = KMeans(n_clusters=k_clusters, random_state=self.random_state, n_init=10)
+            km.fit(valid_coords)
+            self.cluster_centers_ = km.cluster_centers_.astype(float)
+
+            k_nb = min(self.n_neighbors, len(valid_coords) - 1)
+            nn = NearestNeighbors(n_neighbors=k_nb + 1)
+            nn.fit(valid_coords)
+            _, indices = nn.kneighbors(valid_coords)
+            self.neigh_map_: dict[str, list[str]] = {
+                valid_gh[i]: [valid_gh[j] for j in indices[i][1:]] for i in range(len(valid_gh))
+            }
+            self.known_gh_ = valid_gh
+            self.known_coords_ = valid_coords
+        else:
+            self.cluster_centers_ = np.zeros((1, 2), dtype=float)
+            self.neigh_map_ = {g: [] for g in valid_gh}
+            self.known_gh_ = valid_gh
+            self.known_coords_ = valid_coords
+
+    def _build_base_frame(self, raw: pd.DataFrame) -> pd.DataFrame:
+        """Build target-independent spatial, temporal, and context features."""
+        out = pd.DataFrame(index=range(len(raw)))
+        mod = raw["mod"].to_numpy(dtype=int)
+        hour = raw["hour"].to_numpy(dtype=int)
+        day = raw["day"].to_numpy(dtype=int)
+
+        out["mod"] = mod
+        out["hour"] = hour
+        out["minute"] = raw["minute"].to_numpy(dtype=int)
+        ang = 2.0 * np.pi * mod / 1440.0
+        out["mod_sin"] = np.sin(ang)
+        out["mod_cos"] = np.cos(ang)
+        hang = 2.0 * np.pi * hour / 24.0
+        out["hour_sin"] = np.sin(hang)
+        out["hour_cos"] = np.cos(hang)
+        out["day"] = day
+        out["day_of_week"] = day % 7
+
+        gh_list = raw["geohash"].tolist()
+        lats = np.empty(len(gh_list), dtype=float)
+        lons = np.empty(len(gh_list), dtype=float)
+        for i, g in enumerate(gh_list):
+            if g in self.coord_cache_:
+                lat, lon = self.coord_cache_[g]
+            else:
+                lat, lon = gh_decode(g)
+            lats[i] = lat
+            lons[i] = lon
+
+        out["gh_lat"] = lats
+        out["gh_lon"] = lons
+
+        # Assign nearest fitted K-means spatial cluster centroid
+        pts = np.column_stack([np.nan_to_num(lats, nan=0.0), np.nan_to_num(lons, nan=0.0)])
+        dists = ((pts[:, None, :] - self.cluster_centers_[None, :, :]) ** 2).sum(axis=2)
+        out["geo_cluster"] = dists.argmin(axis=1).astype(int)
+
+        out["gh_pre4"] = raw["gh4"].map(self.cat_vocabs_["gh_pre4"]).fillna(-1).astype(int)
+        out["gh_pre5"] = raw["gh5"].map(self.cat_vocabs_["gh_pre5"]).fillna(-1).astype(int)
+        out["gh_code"] = raw["geohash"].map(self.cat_vocabs_["gh_code"]).fillna(-1).astype(int)
+
+        out["NumberofLanes"] = (
+            pd.Series(raw["NumberofLanes"]).fillna(self.lanes_median_).to_numpy(dtype=float)
+        )
+        out["Temperature"] = (
+            pd.Series(raw["Temperature"]).fillna(self.temp_median_).to_numpy(dtype=float)
+        )
+        out["LargeVehicles"] = (
+            raw["LargeVehicles"]
+            .str.lower()
+            .map({"allowed": 1, "not allowed": 0})
+            .fillna(-1)
+            .astype(int)
+        )
+        out["Landmarks"] = (
+            raw["Landmarks"].str.lower().map({"yes": 1, "no": 0}).fillna(-1).astype(int)
+        )
+        out["RoadType"] = raw["RoadType"].map(self.cat_vocabs_["RoadType"]).fillna(-1).astype(int)
+        out["Weather"] = raw["Weather"].map(self.cat_vocabs_["Weather"]).fillna(-1).astype(int)
+        return out
+
+    def _apply_target_state(self, raw: pd.DataFrame, state: dict[str, Any]) -> pd.DataFrame:
+        """Compute all target-derived features on ``raw`` using a fitted ``state`` dict."""
+        gm: float = state["global_mean"]
+        out = pd.DataFrame(index=range(len(raw)))
+
+        for cols in TE_SPECS:
+            name = "te_" + "_".join(cols)
+            mapping = state["te_maps"][name]
+            out[name] = mkkey(raw, cols).map(mapping).fillna(gm).to_numpy(dtype=float)
+
+        rec_mean: dict[str, float] = state["rec_mean"]
+        gh_mean: dict[str, float] = state["gh_mean"]
+        gh_series = raw["geohash"]
+        out["recent_gh"] = (
+            gh_series.map(rec_mean).fillna(gh_series.map(gh_mean)).fillna(gm).to_numpy(dtype=float)
+        )
+
+        prof_smooth: dict[tuple[str, int], float] = state["prof_smooth"]
+        prof_raw: dict[tuple[str, int], float] = state["prof_raw"]
+        gs = raw["geohash"].tolist()
+        ms = raw["mod"].tolist()
+
+        d48_smooth = np.array(
+            [prof_smooth.get((g, m), gh_mean.get(g, gm)) for g, m in zip(gs, ms)],
+            dtype=float,
+        )
+        out["d48_smooth"] = d48_smooth
+        for off, nm in [(-15, "prev"), (15, "next"), (-30, "prev2"), (30, "next2")]:
+            out[f"d48_{nm}"] = np.array(
+                [
+                    prof_raw.get((g, (m + off) % 1440), d48_smooth[i])
+                    for i, (g, m) in enumerate(zip(gs, ms))
+                ],
+                dtype=float,
+            )
+        out["d48_trend"] = out["d48_next"] - out["d48_prev"]
+
+        # Spatial spillover: k-nearest geohash neighbours at same 15-min slot
+        slot_demand: dict[tuple[str, int], float] = state["slot_demand"]
+        neigh_map: dict[str, list[str]] = state["neigh_map"]
+        slots = raw["slot"].tolist()
+        nb_vals = np.empty(len(raw), dtype=float)
+        for i, (g, s) in enumerate(zip(gs, slots)):
+            nbs = neigh_map.get(g)
+            if not nbs and len(self.known_coords_) > 0:
+                lat, lon = gh_decode(g)
+                if np.isfinite(lat) and np.isfinite(lon):
+                    d2 = ((self.known_coords_ - np.array([lat, lon])) ** 2).sum(axis=1)
+                    top_idx = np.argsort(d2)[: max(1, min(self.n_neighbors, len(self.known_gh_)))]
+                    nbs = [self.known_gh_[j] for j in top_idx]
+            if nbs:
+                nb_vals[i] = float(
+                    np.mean([slot_demand.get((nb, s), gh_mean.get(nb, gm)) for nb in nbs])
+                )
+            else:
+                nb_vals[i] = gm
+        out["nb_demand"] = nb_vals
+
+        if self.include_calibration:
+            g_ref: float = state["g_ref"]
+            reg_ref: dict[str, float] = state["reg_ref"]
+            d_glob: dict[int, float] = state["d_glob"]
+            reg_day: dict[tuple[int, str], tuple[float, int]] = state["reg_day"]
+            rec_day: int = state["rec_day"]
+            k_shrink = 30.0
+
+            cal_factors = np.empty(len(raw), dtype=float)
+            for i, (d, g5) in enumerate(zip(raw["day"].tolist(), raw["gh5"].tolist())):
+                lookup_day = d if d in d_glob else rec_day
+                den = reg_ref.get(g5, g_ref)
+                den = den if den > 1e-9 else g_ref
+                day_mean = d_glob.get(lookup_day, g_ref)
+                if (lookup_day, g5) in reg_day:
+                    mn, cnt = reg_day[(lookup_day, g5)]
+                else:
+                    mn, cnt = day_mean, 0
+                gr = day_mean / g_ref
+                fac = (mn * cnt + (gr * den) * k_shrink) / ((cnt + k_shrink) * den)
+                cal_factors[i] = float(np.clip(fac, 0.4, 3.5))
+
+            out["cal_factor"] = cal_factors
+            out["cal_profile"] = np.nan_to_num(d48_smooth, nan=0.0) * cal_factors
+
+        return out
+
+    def _append_raw_cats(self, base_df: pd.DataFrame, raw: pd.DataFrame) -> pd.DataFrame:
+        if not self.include_raw_categoricals:
+            return base_df
+        out = base_df.copy()
+        for c in RAW_CAT_SOURCE_COLS:
+            out["cat_" + c] = raw[c].astype(str).to_numpy()
+        return out
+
+    def fit(
+        self,
+        X: pd.DataFrame,
+        y: pd.Series | np.ndarray,
+        folds: list[tuple[np.ndarray, np.ndarray]] | None = None,
+    ) -> SpatioTemporalFeatureBuilder:
+        """Fit structural encoders and full-training target lookup tables."""
+        raw = _prepare_enriched_raw(X)
+        y_ser = pd.Series(y).reset_index(drop=True).astype(float)
+        self._fit_structural_state(raw)
+        self.target_state_ = self._fit_target_state(raw, y_ser, self.neigh_map_)
+
+        sample_df = pd.concat(
+            [
+                self._build_base_frame(raw.iloc[:1]),
+                self._apply_target_state(raw.iloc[:1], self.target_state_),
+            ],
+            axis=1,
+        )
+        sample_df = self._append_raw_cats(sample_df, raw.iloc[:1])
+        self.cat_cols_ = (
+            [f"cat_{c}" for c in RAW_CAT_SOURCE_COLS] if self.include_raw_categoricals else []
+        )
+        self.feature_names_out_ = sorted(sample_df.columns.tolist())
+        return self
+
+    def fit_transform(
+        self,
+        X: pd.DataFrame,
+        y: pd.Series | np.ndarray,
+        folds: list[tuple[np.ndarray, np.ndarray]] | None = None,
+    ) -> pd.DataFrame:
+        """Fit on ``(X, y)`` and return strictly out-of-fold features for ``X``."""
+        raw = _prepare_enriched_raw(X)
+        y_ser = pd.Series(y).reset_index(drop=True).astype(float)
+        self._fit_structural_state(raw)
+        self.target_state_ = self._fit_target_state(raw, y_ser, self.neigh_map_)
+
+        if folds is None:
+            folds = list(
+                KFold(n_splits=self.n_splits, shuffle=True, random_state=self.random_state).split(
+                    raw
+                )
+            )
+
+        base_df = self._build_base_frame(raw)
+        oof_parts: list[pd.DataFrame] = []
+        for tr_idx, va_idx in folds:
+            fold_state = self._fit_target_state(
+                raw.iloc[tr_idx].reset_index(drop=True),
+                y_ser.iloc[tr_idx].reset_index(drop=True),
+                self.neigh_map_,
+            )
+            va_feats = self._apply_target_state(
+                raw.iloc[va_idx].reset_index(drop=True),
+                fold_state,
+            )
+            va_feats.index = va_idx
+            oof_parts.append(va_feats)
+
+        oof_target_df = pd.concat(oof_parts, axis=0).sort_index()
+        combined = pd.concat([base_df, oof_target_df], axis=1)
+        combined = self._append_raw_cats(combined, raw)
+
+        self.cat_cols_ = (
+            [f"cat_{c}" for c in RAW_CAT_SOURCE_COLS] if self.include_raw_categoricals else []
+        )
+        self.feature_names_out_ = sorted(combined.columns.tolist())
+        return combined[self.feature_names_out_].replace([np.inf, -np.inf], np.nan)
+
+    def transform(self, X: pd.DataFrame) -> pd.DataFrame:
+        """Transform batch or single-row DataFrames using fitted state."""
+        raw = _prepare_enriched_raw(X)
+        base_df = self._build_base_frame(raw)
+        target_df = self._apply_target_state(raw, self.target_state_)
+        combined = pd.concat([base_df, target_df], axis=1)
+        combined = self._append_raw_cats(combined, raw)
+        return combined[self.feature_names_out_].replace([np.inf, -np.inf], np.nan)
 
 
-def mkkey(df, cols):
-    s = df[cols[0]].astype(str)
-    for c in cols[1:]:
-        s = s + "|" + df[c].astype(str)
-    return s
+def df_ref_for_slots(d_ref: pd.DataFrame, df_all: pd.DataFrame) -> pd.DataFrame:
+    return d_ref if len(d_ref) > 0 else df_all
 
 
 def build(
     train: pd.DataFrame,
     test: pd.DataFrame,
     y: pd.Series,
-    folds: list,
-) -> tuple:
-    """Build the full feature matrix for train and test.
-
-    Constructs spatial (lat/lon, geo-clusters), temporal (cyclical time,
-    day-of-week), demand-profile (leak-free target encodings, day-48 profile),
-    and context features. Train and test are processed jointly to ensure
-    consistent categorical encoding.
-
-    Args:
-        train: Training DataFrame with columns [geohash, day, timestamp, demand, ...].
-        test:  Test DataFrame (same columns minus demand).
-        y:     Target series (train demand).
-        folds: List of (train_idx, val_idx) tuples for K-fold target encoding.
-
-    Returns:
-        Xtr:      Feature matrix for training rows.
-        Xte:      Feature matrix for test rows (same columns as Xtr).
-        cat_cols: List of categorical column names for native-categorical models.
-    """
-
-    def base(df):
-        o = pd.DataFrame(index=df.index)
-        m = df["timestamp"].map(mod_of)
-        o["mod"] = m
-        o["hour"] = m // 60
-        o["minute"] = m % 60
-        a = 2 * np.pi * m / 1440.0
-        o["mod_sin"], o["mod_cos"] = np.sin(a), np.cos(a)
-        o["day"] = pd.to_numeric(df["day"], errors="coerce")
-        gh = df["geohash"].astype(str)
-        c = {g: gh_decode(g) for g in gh.dropna().unique()}
-        o["gh_lat"] = gh.map(lambda g: c[g][0])
-        o["gh_lon"] = gh.map(lambda g: c[g][1])
-        for p in (4, 5):
-            o[f"gh_pre{p}"] = gh.str.slice(0, p).astype("category").cat.codes
-        o["gh_code"] = gh.astype("category").cat.codes
-        o["NumberofLanes"] = pd.to_numeric(df["NumberofLanes"], errors="coerce")
-        o["Temperature"] = pd.to_numeric(df["Temperature"], errors="coerce")
-        o["LargeVehicles"] = (
-            df["LargeVehicles"]
-            .astype(str)
-            .str.strip()
-            .str.lower()
-            .map({"allowed": 1, "not allowed": 0})
-            .fillna(-1)
-        )
-        o["Landmarks"] = (
-            df["Landmarks"]
-            .astype(str)
-            .str.strip()
-            .str.lower()
-            .map({"yes": 1, "no": 0})
-            .fillna(-1)
-        )
-        o["RoadType"] = df["RoadType"].astype("category").cat.codes
-        o["Weather"] = df["Weather"].astype("category").cat.codes
-        return o, m
-
-    Xtr, mtr = base(train)
-    Xte, mte = base(test)
-    Xtr = Xtr.reset_index(drop=True)
-    Xte = Xte.reset_index(drop=True)
-    yr = y.reset_index(drop=True)
-    rt, re = train.copy(), test.copy()
-    rt["mod"], re["mod"] = mtr.values, mte.values
-    rt["hour"], re["hour"] = mtr.values // 60, mte.values // 60
-    for k in (4, 5):
-        rt[f"gh{k}"] = train.geohash.astype(str).str.slice(0, k)
-        re[f"gh{k}"] = test.geohash.astype(str).str.slice(0, k)
-    specs = [
-        ["geohash"],
-        ["geohash", "hour"],
-        ["geohash", "mod"],
-        ["gh4"],
-        ["gh4", "hour"],
-        ["RoadType"],
-        ["Weather"],
-        ["geohash", "RoadType"],
-        ["gh5", "hour"],
-        ["RoadType", "hour"],
-        ["Weather", "hour"],
-    ]
-    for cols in specs:
-        otr, ote = kfold_te(
-            mkkey(rt, cols).reset_index(drop=True),
-            mkkey(re, cols).reset_index(drop=True),
-            yr,
-            folds,
-        )
-        Xtr["te_" + "_".join(cols)] = otr
-        Xte["te_" + "_".join(cols)] = ote
-    d49 = train[train.day == 49]
-    gma = train.groupby("geohash")["demand"].mean()
-    gm = y.mean()
-    rec = d49.groupby("geohash")["demand"].mean()
-
-    def rf(df):
-        return df.geohash.map(rec).fillna(df.geohash.map(gma)).fillna(gm).values
-
-    Xtr["recent_gh"] = rf(train)
-    Xte["recent_gh"] = rf(test)
-    d48 = train[train.day == 48].copy()
-    d48["mod"] = d48.timestamp.map(mod_of)
-    prof = d48.groupby(["geohash", "mod"])["demand"].mean()
-    piv = prof.unstack("mod").sort_index(axis=1)
-    pT = piv.T.sort_index()
-    rs = pT.rolling(5, center=True, min_periods=1).sum()
-    rc = pT.notna().rolling(5, center=True, min_periods=1).sum()
-    sx = (
-        ((rs - pT.fillna(0)) / (rc - pT.notna()).replace(0, np.nan)).T.stack().to_dict()
+    folds: list[tuple[np.ndarray, np.ndarray]],
+) -> tuple[pd.DataFrame, pd.DataFrame, list[str]]:
+    """Backward-compatible wrapper returning ``(Xtr, Xte, cat_cols)``."""
+    builder = SpatioTemporalFeatureBuilder(
+        include_raw_categoricals=True,
+        include_calibration=True,
+        random_state=SEED,
     )
-    si = pT.rolling(5, center=True, min_periods=1).mean().T.stack().to_dict()
-    pd_ = prof.to_dict()
-
-    def lk(d, gs, ms):
-        return np.array([d.get((g, m), np.nan) for g, m in zip(gs, ms)])
-
-    gt, ge = train.geohash.values, test.geohash.values
-    Xtr["d48_smooth"] = lk(sx, gt, mtr.values)
-    Xte["d48_smooth"] = lk(si, ge, mte.values)
-    for off, nm in [(-15, "prev"), (15, "next"), (-30, "prev2"), (30, "next2")]:
-        Xtr[f"d48_{nm}"] = lk(pd_, gt, mtr.values + off)
-        Xte[f"d48_{nm}"] = lk(pd_, ge, mte.values + off)
-    Xtr["d48_trend"] = Xtr["d48_next"] - Xtr["d48_prev"]
-    Xte["d48_trend"] = Xte["d48_next"] - Xte["d48_prev"]
-    # raw categoricals for native-categorical models (CatBoost/LightGBM/XGBoost)
-    cat_cols = []
-    for c in [
-        "geohash",
-        "gh4",
-        "gh5",
-        "RoadType",
-        "Weather",
-        "LargeVehicles",
-        "Landmarks",
-    ]:
-        src_tr = (
-            train.geohash.astype(str).str.slice(0, 4)
-            if c == "gh4"
-            else train.geohash.astype(str).str.slice(0, 5)
-            if c == "gh5"
-            else train[c].astype(str)
-        )
-        src_te = (
-            test.geohash.astype(str).str.slice(0, 4)
-            if c == "gh4"
-            else test.geohash.astype(str).str.slice(0, 5)
-            if c == "gh5"
-            else test[c].astype(str)
-        )
-        Xtr["cat_" + c] = src_tr.values
-        Xte["cat_" + c] = src_te.values
-        cat_cols.append("cat_" + c)
-    cols = sorted(set(Xtr.columns) & set(Xte.columns))
-    return Xtr[cols], Xte[cols], cat_cols
+    Xtr = builder.fit_transform(train, y, folds=folds)
+    Xte = builder.transform(test)
+    return Xtr, Xte, builder.cat_cols_
 
 
-if __name__ == "__main__":
-    tr = pd.read_csv("train.csv")
-    te = pd.read_csv("test.csv")
-    y = pd.to_numeric(tr["demand"], errors="coerce")
-    folds = list(KFold(5, shuffle=True, random_state=SEED).split(tr))
-    Xtr, Xte, cat = build(tr, te, y, folds)
-    print("features:", Xtr.shape[1], "| categorical:", cat)
-    # verify HGBR path here (heavy libs added in the Colab notebook)
-    from sklearn.ensemble import HistGradientBoostingRegressor
-
-    num = [c for c in Xtr.columns if not c.startswith("cat_")]
-    p = np.zeros(len(te))
-    for tri, vai in folds:
-        m = HistGradientBoostingRegressor(
-            max_iter=1500,
-            learning_rate=0.03,
-            max_leaf_nodes=128,
-            min_samples_leaf=30,
-            l2_regularization=1.0,
-            early_stopping=True,
-            random_state=SEED,
-        )
-        m.fit(Xtr[num].iloc[tri], y.iloc[tri])
-        p += m.predict(Xte[num]) / 5
-    p = np.clip(p, y.min(), y.max())
-    print("HGBR path OK, pred mean", round(p.mean(), 4))
-
-
-# ---------------------------------------------------------------------------
-# Spatial spillover: mean demand of each location's k nearest geohash neighbours
-# at the same time slot (computed from the reference day). Geohash adjacency is
-# preserved, so physically close areas share demand patterns.
-# ---------------------------------------------------------------------------
 def add_spatial_neighbour(
     Xtr: pd.DataFrame,
     Xte: pd.DataFrame,
@@ -284,44 +573,14 @@ def add_spatial_neighbour(
     test: pd.DataFrame,
     y: pd.Series,
     k: int = 6,
-) -> tuple:
-    """Add spatial-neighbour demand feature using k-nearest geohash neighbours.
-
-    For each location, computes the mean demand of its k nearest neighbours
-    at the same time slot. Geohash adjacency is preserved, so physically
-    close areas share demand patterns.
-    """
-    from sklearn.neighbors import NearestNeighbors
-
-    def mod_of(t):
-        h, m = str(t).split(":")
-        return int(h) * 60 + int(m)
-
-    allg = pd.concat([train["geohash"], test["geohash"]]).astype(str).unique()
-    coords = np.array([gh_decode(g) for g in allg])
-    _, idx = NearestNeighbors(n_neighbors=k + 1).fit(coords).kneighbors(coords)
-    neigh = {g: [allg[j] for j in idx[i][1:]] for i, g in enumerate(allg)}
-    ref = train.copy()
-    ref["slot"] = ref["timestamp"].map(mod_of) // 15
-    slot_demand = (
-        ref.groupby([ref["geohash"].astype(str), "slot"])["demand"].mean().to_dict()
-    )
-    gh_mean = ref.groupby(ref["geohash"].astype(str))["demand"].mean().to_dict()
-    gmean = float(pd.to_numeric(train["demand"], errors="coerce").mean())
-
-    def feat(df):
-        slot = df["timestamp"].map(mod_of) // 15
-        out = []
-        for g, s in zip(df["geohash"].astype(str), slot):
-            vals = [
-                slot_demand.get((nb, s), gh_mean.get(nb, gmean))
-                for nb in neigh.get(g, [])
-            ]
-            out.append(np.mean(vals) if vals else gmean)
-        return np.array(out)
-
-    Xtr = Xtr.copy()
-    Xte = Xte.copy()
-    Xtr["nb_demand"] = feat(train)
-    Xte["nb_demand"] = feat(test)
-    return Xtr, Xte
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Backward-compatible helper ensuring ``nb_demand`` exists on ``(Xtr, Xte)``."""
+    if "nb_demand" in Xtr.columns and "nb_demand" in Xte.columns:
+        return Xtr, Xte
+    builder = SpatioTemporalFeatureBuilder(n_neighbors=k, random_state=SEED)
+    Xtr_full = builder.fit_transform(train, y)
+    Xte_full = builder.transform(test)
+    out_tr, out_te = Xtr.copy(), Xte.copy()
+    out_tr["nb_demand"] = Xtr_full["nb_demand"].to_numpy()
+    out_te["nb_demand"] = Xte_full["nb_demand"].to_numpy()
+    return out_tr, out_te
