@@ -167,15 +167,15 @@ CSS = """
         font-weight: 600;
     }
 
-    /* Asymmetric 4-card KPI telemetry strip */
+    /* Asymmetric 3-card KPI telemetry strip */
     .kpi-strip {
         display: grid;
-        grid-template-columns: 1.35fr 1.2fr 1fr 1fr;
+        grid-template-columns: 1.3fr 1.2fr 1fr;
         gap: 14px;
         margin-bottom: 22px;
     }
     @media (max-width: 960px) {
-        .kpi-strip { grid-template-columns: 1fr 1fr; }
+        .kpi-strip { grid-template-columns: 1fr; }
     }
     .kpi-card {
         background: var(--bg-panel);
@@ -490,7 +490,7 @@ delta_vs_base = pred_val - baseline_live["predicted_demand"]
 is_whatif_modified = abs(delta_vs_base) > 1e-5
 
 # ---------------------------------------------------------------------------
-# Header & 4-Card Telemetry Strip
+# Header & 3-Card Telemetry Strip
 # ---------------------------------------------------------------------------
 st.markdown(
     f"""
@@ -520,6 +520,18 @@ delta_str = (
 )
 cqr_picp = meta["conformal"]["calibrated_picp"] * 100.0
 
+curve_df = predictor.predict_24h_curve(
+    geohash=gh,
+    road_type=road,
+    lanes=lanes,
+    large_vehicles=large_v,
+    landmarks=landmarks,
+    weather=weather,
+    temperature=temp,
+)
+peak_row = curve_df.loc[curve_df["predicted"].idxmax()]
+low_row = curve_df.loc[curve_df["predicted"].idxmin()]
+
 st.markdown(
     f"""
     <div class="kpi-strip">
@@ -536,18 +548,17 @@ st.markdown(
             <div class="kpi-meta">width ±{(hi_80 - lo_80) / 2:.3f} · holdout coverage {cqr_picp:.1f}%</div>
         </div>
         <div class="kpi-card">
-            <div class="kpi-label">Spatial cell &amp; cluster</div>
-            <div class="kpi-value">{gh}</div>
-            <div class="kpi-meta">{live["lat"]:.4f}, {live["lon"]:.4f} · cluster C{loc_info["cluster"]:02d}</div>
-        </div>
-        <div class="kpi-card">
-            <div class="kpi-label">Active scenario context</div>
-            <div class="kpi-value">{hour:02d}:{minute:02d}</div>
-            <div class="kpi-meta">{road} ({lanes}L) · {weather}, {temp:.1f}°C</div>
+            <div class="kpi-label">24h forecast peak</div>
+            <div class="kpi-value">{peak_row["predicted"]:.4f}</div>
+            <div class="kpi-meta">at {peak_row["time_label"]} · trough {low_row["predicted"]:.4f} at {low_row["time_label"]}</div>
         </div>
     </div>
     """,
     unsafe_allow_html=True,
+)
+st.caption(
+    f"Cell **{gh}** (cluster C{loc_info['cluster']:02d}, {live['lat']:.4f}, {live['lon']:.4f}) · "
+    f"**{hour:02d}:{minute:02d}** · {road} ({lanes}L) · {weather}, {temp:.1f}°C"
 )
 
 
@@ -567,16 +578,6 @@ tab_forecast, tab_city, tab_diag = st.tabs(
 # ===========================================================================
 with tab_forecast:
     col_curve, col_shap = st.columns([7, 5], gap="medium")
-
-    curve_df = predictor.predict_24h_curve(
-        geohash=gh,
-        road_type=road,
-        lanes=lanes,
-        large_vehicles=large_v,
-        landmarks=landmarks,
-        weather=weather,
-        temperature=temp,
-    )
 
     with col_curve:
         with st.container(border=True):
@@ -706,26 +707,6 @@ with tab_forecast:
             )
             st.plotly_chart(fig, width="stretch")
 
-        # Peak & trough summary row below chart
-        peak_row = curve_df.loc[curve_df["predicted"].idxmax()]
-        low_row = curve_df.loc[curve_df["predicted"].idxmin()]
-        c1, c2, c3 = st.columns(3)
-        c1.metric(
-            "24h Forecast Peak",
-            f"{peak_row['predicted']:.4f}",
-            f"at {peak_row['time_label']}",
-        )
-        c2.metric(
-            "24h Forecast Trough",
-            f"{low_row['predicted']:.4f}",
-            f"at {low_row['time_label']}",
-        )
-        c3.metric(
-            "24h Mean Demand",
-            f"{curve_df['predicted'].mean():.4f}",
-            f"{curve_df['predicted'].mean() - loc_info['demand_mean']:+.4f} vs hist",
-        )
-
     with col_shap:
         with st.container(border=True):
             st.markdown(
@@ -779,7 +760,6 @@ with tab_forecast:
                     <tr><td>Observed demand range</td><td>{loc_info["demand_min"]:.4f} – {loc_info["demand_max"]:.4f}</td></tr>
                     <tr><td>Historical mean ± std</td><td>{loc_info["demand_mean"]:.4f} ± {loc_info.get("demand_std", 0.0):.4f}</td></tr>
                     <tr><td>Distinct 15m timestamps</td><td>{loc_info["n_timestamps"]} / 96</td></tr>
-                    <tr><td>Default road / lanes</td><td>{loc_info["default_road_type"]} ({loc_info["default_lanes"]}L)</td></tr>
                 </table>
                 """,
                 unsafe_allow_html=True,
@@ -836,7 +816,7 @@ with tab_city:
             st.markdown(
                 f'<div class="panel-heading">3D urban demand surface ({hour:02d}:{minute:02d})</div>'
                 '<div class="panel-sub">Column height and color encode live predicted demand across all '
-                f"1,249 cells; bright ring marks selected cell {gh}.</div>",
+                f"{meta['n_geohashes']:,} cells; bright ring marks selected cell {gh}.</div>",
                 unsafe_allow_html=True,
             )
 
@@ -986,27 +966,6 @@ with tab_diag:
                 unsafe_allow_html=True,
             )
 
-        with st.container(border=True):
-            st.markdown(
-                '<div class="panel-heading">Spatial autocorrelation &amp; conformal calibration</div>'
-                '<div class="panel-sub">Moran\'s I tests whether prediction residuals cluster geographically; '
-                "CQR calibrates quantile bounds on held-out future slots.</div>",
-                unsafe_allow_html=True,
-            )
-            m_naive = spatial_info["temporal_baseline_morans_i"]
-            m_gbdt = spatial_info["spatiotemporal_gbdt_morans_i"]
-            st.markdown(
-                f"""
-                <table class="kv-table">
-                    <tr><td>Temporal-only baseline Moran's I (k=6 graph)</td><td>{m_naive["morans_i"]:.4f} (z={m_naive["z_score"]:.1f}, p={m_naive["p_value"]:.3f})</td></tr>
-                    <tr><td>Spatio-temporal GBDT Moran's I</td><td>{m_gbdt["morans_i"]:.4f} (-{spatial_info["reduction_pct"]:.1f}% clustering)</td></tr>
-                    <tr><td>Uncalibrated quantile coverage (q10–q90)</td><td>{cqr_info["uncalibrated_picp"] * 100:.1f}% (width {cqr_info["uncalibrated_mpiw"]:.4f})</td></tr>
-                    <tr><td>CQR calibrated coverage (target 80.0%)</td><td>{cqr_info["calibrated_picp"] * 100:.1f}% (offset +{cqr_info["offset"]:.4f})</td></tr>
-                </table>
-                """,
-                unsafe_allow_html=True,
-            )
-
     with d_col2:
         with st.container(border=True):
             st.markdown(
@@ -1035,24 +994,38 @@ with tab_diag:
             )
             st.plotly_chart(g_fig, width="stretch")
 
-        with st.container(border=True):
-            st.markdown(
-                '<div class="panel-heading">Temporal regime-shift &amp; drift monitor (Day 48 → Day 49)</div>'
-                f'<div class="panel-sub">Matched night window ({drift_info["matched_window"]}) distribution '
-                "comparison justifying the day-level Bayesian calibration factor.</div>",
-                unsafe_allow_html=True,
-            )
-            st.markdown(
-                f"""
-                <table class="kv-table">
-                    <tr><td>Day 48 vs Day 49 night mean demand</td><td>{drift_info["ref_mean_demand"]:.4f} → {drift_info["cur_mean_demand"]:.4f} ({drift_info["demand_surge_ratio"]:.2f}×)</td></tr>
-                    <tr><td>Demand Population Stability Index (PSI)</td><td>{drift_info["demand_psi"]:.4f} ({drift_info["demand_drift_status"]})</td></tr>
-                    <tr><td>Two-sample Kolmogorov-Smirnov D (p-value)</td><td>{drift_info["ks_statistic"]:.4f} (p={drift_info["ks_pvalue"]:.2e})</td></tr>
-                    <tr><td>Ambient temperature PSI</td><td>{drift_info["temperature_psi"]:.4f} ({drift_info["temperature_drift_status"]})</td></tr>
-                </table>
-                """,
-                unsafe_allow_html=True,
-            )
+    with st.container(border=True):
+        st.markdown(
+            '<div class="panel-heading">Reliability checks: calibration, spatial residuals &amp; drift</div>'
+            '<div class="panel-sub">CQR coverage on held-out future slots, Moran\'s I on prediction residuals, '
+            f"and Day 48 → Day 49 shift over the matched night window ({drift_info['matched_window']}).</div>",
+            unsafe_allow_html=True,
+        )
+        t1, t2 = st.columns(2, gap="large")
+        m_naive = spatial_info["temporal_baseline_morans_i"]
+        m_gbdt = spatial_info["spatiotemporal_gbdt_morans_i"]
+        t1.markdown(
+            f"""
+            <table class="kv-table">
+                <tr><td>Uncalibrated coverage (q10–q90)</td><td>{cqr_info["uncalibrated_picp"] * 100:.1f}%</td></tr>
+                <tr><td>CQR calibrated coverage (target 80%)</td><td>{cqr_info["calibrated_picp"] * 100:.1f}%</td></tr>
+                <tr><td>Moran's I, temporal-only baseline</td><td>{m_naive["morans_i"]:.4f}</td></tr>
+                <tr><td>Moran's I, spatio-temporal GBDT</td><td>{m_gbdt["morans_i"]:.4f} (-{spatial_info["reduction_pct"]:.1f}%)</td></tr>
+            </table>
+            """,
+            unsafe_allow_html=True,
+        )
+        t2.markdown(
+            f"""
+            <table class="kv-table">
+                <tr><td>Night mean demand</td><td>{drift_info["ref_mean_demand"]:.4f} → {drift_info["cur_mean_demand"]:.4f} ({drift_info["demand_surge_ratio"]:.2f}×)</td></tr>
+                <tr><td>Demand PSI</td><td>{drift_info["demand_psi"]:.4f} ({drift_info["demand_drift_status"]})</td></tr>
+                <tr><td>Kolmogorov-Smirnov D</td><td>{drift_info["ks_statistic"]:.4f} (p={drift_info["ks_pvalue"]:.2e})</td></tr>
+                <tr><td>Temperature PSI</td><td>{drift_info["temperature_psi"]:.4f} ({drift_info["temperature_drift_status"]})</td></tr>
+            </table>
+            """,
+            unsafe_allow_html=True,
+        )
 
 st.markdown(
     f"""
