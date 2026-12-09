@@ -8,6 +8,9 @@ and zero out-of-fold target leakage.
 
 from __future__ import annotations
 
+import gzip
+import json
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -554,6 +557,87 @@ class SpatioTemporalFeatureBuilder(BaseEstimator, TransformerMixin):
         combined = pd.concat([base_df, target_df], axis=1)
         combined = self._append_raw_cats(combined, raw)
         return combined[self.feature_names_out_].replace([np.inf, -np.inf], np.nan)
+
+    def save_json_gz(self, path: Path | str) -> None:
+        """Serialize fitted state to version-agnostic gzipped JSON (zero pickle risk)."""
+        ts = self.target_state_
+        payload = {
+            "params": {
+                "n_splits": self.n_splits,
+                "smoothing": self.smoothing,
+                "n_clusters": self.n_clusters,
+                "n_neighbors": self.n_neighbors,
+                "include_raw_categoricals": self.include_raw_categoricals,
+                "include_calibration": self.include_calibration,
+                "random_state": self.random_state,
+            },
+            "cat_vocabs": self.cat_vocabs_,
+            "lanes_median": self.lanes_median_,
+            "temp_median": self.temp_median_,
+            "coord_cache": {k: [v[0], v[1]] for k, v in self.coord_cache_.items()},
+            "cluster_centers": self.cluster_centers_.tolist(),
+            "neigh_map": self.neigh_map_,
+            "known_gh": self.known_gh_,
+            "known_coords": self.known_coords_.tolist(),
+            "cat_cols": self.cat_cols_,
+            "feature_names_out": self.feature_names_out_,
+            "target_state": {
+                "global_mean": ts["global_mean"],
+                "ref_day": ts["ref_day"],
+                "rec_day": ts["rec_day"],
+                "te_maps": ts["te_maps"],
+                "gh_mean": ts["gh_mean"],
+                "rec_mean": ts["rec_mean"],
+                "prof_raw": [[g, m, val] for (g, m), val in ts["prof_raw"].items()],
+                "prof_smooth": [[g, m, val] for (g, m), val in ts["prof_smooth"].items()],
+                "g_ref": ts["g_ref"],
+                "reg_ref": ts["reg_ref"],
+                "d_glob": {str(k): v for k, v in ts["d_glob"].items()},
+                "reg_day": [[d, g5, mn, cnt] for (d, g5), (mn, cnt) in ts["reg_day"].items()],
+                "slot_demand": [[g, s, val] for (g, s), val in ts["slot_demand"].items()],
+            },
+        }
+        with gzip.open(Path(path), "wt", encoding="utf-8", compresslevel=9) as fh:
+            json.dump(payload, fh, separators=(",", ":"))
+
+    @classmethod
+    def load_json_gz(cls, path: Path | str) -> SpatioTemporalFeatureBuilder:
+        """Reconstruct a fitted ``SpatioTemporalFeatureBuilder`` from gzipped JSON."""
+        with gzip.open(Path(path), "rt", encoding="utf-8") as fh:
+            payload = json.load(fh)
+        obj = cls(**payload["params"])
+        obj.cat_vocabs_ = payload["cat_vocabs"]
+        obj.lanes_median_ = float(payload["lanes_median"])
+        obj.temp_median_ = float(payload["temp_median"])
+        obj.coord_cache_ = {
+            k: (float(v[0]), float(v[1])) for k, v in payload["coord_cache"].items()
+        }
+        obj.cluster_centers_ = np.asarray(payload["cluster_centers"], dtype=float)
+        obj.neigh_map_ = payload["neigh_map"]
+        obj.known_gh_ = payload["known_gh"]
+        obj.known_coords_ = np.asarray(payload["known_coords"], dtype=float)
+        obj.cat_cols_ = payload["cat_cols"]
+        obj.feature_names_out_ = payload["feature_names_out"]
+        ts = payload["target_state"]
+        obj.target_state_ = {
+            "global_mean": float(ts["global_mean"]),
+            "ref_day": int(ts["ref_day"]),
+            "rec_day": int(ts["rec_day"]),
+            "te_maps": ts["te_maps"],
+            "gh_mean": ts["gh_mean"],
+            "rec_mean": ts["rec_mean"],
+            "prof_raw": {(str(g), int(m)): float(val) for g, m, val in ts["prof_raw"]},
+            "prof_smooth": {(str(g), int(m)): float(val) for g, m, val in ts["prof_smooth"]},
+            "g_ref": float(ts["g_ref"]),
+            "reg_ref": ts["reg_ref"],
+            "d_glob": {int(k): float(v) for k, v in ts["d_glob"].items()},
+            "reg_day": {
+                (int(d), str(g5)): (float(mn), int(cnt)) for d, g5, mn, cnt in ts["reg_day"]
+            },
+            "slot_demand": {(str(g), int(s)): float(val) for g, s, val in ts["slot_demand"]},
+            "neigh_map": obj.neigh_map_,
+        }
+        return obj
 
 
 def df_ref_for_slots(d_ref: pd.DataFrame, df_all: pd.DataFrame) -> pd.DataFrame:

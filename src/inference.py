@@ -53,9 +53,11 @@ class TrafficDemandPredictor:
                 f"Artifact directory {self.artifact_dir} not found. Run `python src/export_artifacts.py`."
             )
 
-        self.feature_builder: SpatioTemporalFeatureBuilder = joblib.load(
-            self.artifact_dir / "feature_builder.joblib"
-        )
+        json_fb_path = self.artifact_dir / "feature_builder.json.gz"
+        if json_fb_path.exists():
+            self.feature_builder = SpatioTemporalFeatureBuilder.load_json_gz(json_fb_path)
+        else:
+            self.feature_builder = joblib.load(self.artifact_dir / "feature_builder.joblib")
         self.point_booster = _load_gzip_booster(self.artifact_dir / "lgbm_point.txt.gz")
         self.q10_booster = _load_gzip_booster(self.artifact_dir / "lgbm_q10.txt.gz")
         self.q90_booster = _load_gzip_booster(self.artifact_dir / "lgbm_q90.txt.gz")

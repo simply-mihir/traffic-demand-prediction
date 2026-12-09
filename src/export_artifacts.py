@@ -13,7 +13,6 @@ import sys
 from pathlib import Path
 from typing import Any
 
-import joblib
 import lightgbm as lgb
 import numpy as np
 import pandas as pd
@@ -397,7 +396,7 @@ def export_all(
     # 5. Serialize Compact Artifacts
     # ------------------------------------------------------------------
     print("[6/6] Saving compressed inference artifacts to", out_dir)
-    joblib.dump(fb_full, out_dir / "feature_builder.joblib", compress=("xz", 3))
+    fb_full.save_json_gz(out_dir / "feature_builder.json.gz")
     _save_gzip_booster(final_point.booster_, out_dir / "lgbm_point.txt.gz")
     _save_gzip_booster(final_q10.booster_, out_dir / "lgbm_q10.txt.gz")
     _save_gzip_booster(final_q90.booster_, out_dir / "lgbm_q90.txt.gz")
