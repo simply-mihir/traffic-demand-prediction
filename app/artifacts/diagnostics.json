@@ -1,0 +1,427 @@
+{
+  "model_version": "5.0.0",
+  "backend": "LightGBM (Point + CQR Quantile Ensemble)",
+  "n_train_rows": 77299,
+  "n_geohashes": 1249,
+  "n_features": 42,
+  "feature_names": [
+    "Landmarks",
+    "LargeVehicles",
+    "NumberofLanes",
+    "RoadType",
+    "Temperature",
+    "Weather",
+    "cal_factor",
+    "cal_profile",
+    "d48_next",
+    "d48_next2",
+    "d48_prev",
+    "d48_prev2",
+    "d48_smooth",
+    "d48_trend",
+    "day",
+    "day_of_week",
+    "geo_cluster",
+    "gh_code",
+    "gh_lat",
+    "gh_lon",
+    "gh_pre4",
+    "gh_pre5",
+    "hour",
+    "hour_cos",
+    "hour_sin",
+    "minute",
+    "mod",
+    "mod_cos",
+    "mod_sin",
+    "nb_demand",
+    "recent_gh",
+    "te_RoadType",
+    "te_RoadType_hour",
+    "te_Weather",
+    "te_Weather_hour",
+    "te_geohash",
+    "te_geohash_RoadType",
+    "te_geohash_hour",
+    "te_geohash_mod",
+    "te_gh4",
+    "te_gh4_hour",
+    "te_gh5_hour"
+  ],
+  "global_mean": 0.09394,
+  "road_types": [
+    "Highway",
+    "Residential",
+    "Street"
+  ],
+  "weather_types": [
+    "Foggy",
+    "Rainy",
+    "Snowy",
+    "Sunny"
+  ],
+  "validation": {
+    "oof_5fold": {
+      "r2": 0.96539,
+      "accuracy_score": 96.54,
+      "mae": 0.01779,
+      "rmse": 0.02645
+    },
+    "temporal_forward_holdout": {
+      "r2": 0.80086,
+      "accuracy_score": 80.09,
+      "mae": 0.03467,
+      "rmse": 0.06429,
+      "note": "Trained on Day 48, calibrated on Day 49 00:00-01:00, evaluated on Day 49 01:15-02:00"
+    },
+    "stacked_ensemble_benchmark": {
+      "leaderboard_accuracy": 97.85,
+      "models": [
+        {
+          "name": "CatBoost",
+          "oof_r2": 0.9704,
+          "ridge_weight": 0.506
+        },
+        {
+          "name": "ExtraTrees",
+          "oof_r2": 0.9699,
+          "ridge_weight": 0.331
+        },
+        {
+          "name": "HistGradientBoosting",
+          "oof_r2": 0.9689,
+          "ridge_weight": 0.149
+        },
+        {
+          "name": "LightGBM",
+          "oof_r2": 0.9685,
+          "ridge_weight": 0.021
+        },
+        {
+          "name": "XGBoost",
+          "oof_r2": 0.9659,
+          "ridge_weight": 0.0
+        },
+        {
+          "name": "5-Model Ridge Stack",
+          "oof_r2": 0.9708,
+          "ridge_weight": 1.0
+        }
+      ]
+    }
+  },
+  "conformal": {
+    "alpha": 0.2,
+    "nominal_coverage": 0.8,
+    "offset": 0.01404,
+    "uncalibrated_picp": 0.7009,
+    "uncalibrated_mpiw": 0.08372,
+    "calibrated_picp": 0.8376,
+    "calibrated_mpiw": 0.10841
+  },
+  "spatial_autocorrelation": {
+    "temporal_baseline_morans_i": {
+      "morans_i": 0.43024,
+      "expected_i": -0.0008,
+      "z_score": 28.287,
+      "p_value": 0.005
+    },
+    "spatiotemporal_gbdt_morans_i": {
+      "morans_i": 0.13198,
+      "expected_i": -0.0008,
+      "z_score": 8.346,
+      "p_value": 0.005
+    },
+    "reduction_pct": 69.32
+  },
+  "drift_report": {
+    "matched_window": "00:00 - 02:00",
+    "ref_day": 48,
+    "cur_day": 49,
+    "ref_samples": 7115,
+    "cur_samples": 7872,
+    "ref_mean_demand": 0.06762,
+    "cur_mean_demand": 0.10526,
+    "demand_surge_ratio": 1.5568,
+    "demand_psi": 0.10503,
+    "demand_drift_status": "moderate_shift",
+    "ks_statistic": 0.13416,
+    "ks_pvalue": 4.497131466632767e-59,
+    "temperature_psi": 0.00512,
+    "temperature_drift_status": "stable"
+  },
+  "global_shap_top20": [
+    {
+      "feature": "te_RoadType",
+      "label": "Road Type Historical Mean (TE)",
+      "mean_abs_shap_log": 0.02387
+    },
+    {
+      "feature": "cal_profile",
+      "label": "Calibrated Reference Profile",
+      "mean_abs_shap_log": 0.02296
+    },
+    {
+      "feature": "te_RoadType_hour",
+      "label": "Road Type x Hour Mean (TE)",
+      "mean_abs_shap_log": 0.01131
+    },
+    {
+      "feature": "te_geohash_hour",
+      "label": "Location x Hour Mean (TE)",
+      "mean_abs_shap_log": 0.00517
+    },
+    {
+      "feature": "d48_prev",
+      "label": "Lag -15m Reference Demand",
+      "mean_abs_shap_log": 0.00458
+    },
+    {
+      "feature": "d48_next",
+      "label": "Lead +15m Reference Demand",
+      "mean_abs_shap_log": 0.00363
+    },
+    {
+      "feature": "te_geohash_RoadType",
+      "label": "Location x Road Type (TE)",
+      "mean_abs_shap_log": 0.00298
+    },
+    {
+      "feature": "recent_gh",
+      "label": "Recent Geohash Demand Level",
+      "mean_abs_shap_log": 0.0027
+    },
+    {
+      "feature": "d48_smooth",
+      "label": "Smoothed Day-48 Slot Profile",
+      "mean_abs_shap_log": 0.00232
+    },
+    {
+      "feature": "cal_factor",
+      "label": "Day-Level Regime Factor",
+      "mean_abs_shap_log": 0.00197
+    },
+    {
+      "feature": "te_geohash",
+      "label": "Location Historical Mean (TE)",
+      "mean_abs_shap_log": 0.00194
+    },
+    {
+      "feature": "LargeVehicles",
+      "label": "Large Vehicles Permitted",
+      "mean_abs_shap_log": 0.00176
+    },
+    {
+      "feature": "te_geohash_mod",
+      "label": "Location x 15m Slot Mean (TE)",
+      "mean_abs_shap_log": 0.00147
+    },
+    {
+      "feature": "d48_next2",
+      "label": "Lead +30m Reference Demand",
+      "mean_abs_shap_log": 0.00147
+    },
+    {
+      "feature": "d48_prev2",
+      "label": "Lag -30m Reference Demand",
+      "mean_abs_shap_log": 0.00086
+    },
+    {
+      "feature": "mod_sin",
+      "label": "Time-of-Day Sine",
+      "mean_abs_shap_log": 0.00081
+    },
+    {
+      "feature": "NumberofLanes",
+      "label": "Number of Lanes",
+      "mean_abs_shap_log": 0.00074
+    },
+    {
+      "feature": "nb_demand",
+      "label": "k-NN Spatial Spillover",
+      "mean_abs_shap_log": 0.00074
+    },
+    {
+      "feature": "mod",
+      "label": "Minutes of Day",
+      "mean_abs_shap_log": 0.00056
+    },
+    {
+      "feature": "RoadType",
+      "label": "Road Type Category",
+      "mean_abs_shap_log": 0.00051
+    }
+  ],
+  "hourly_errors": [
+    {
+      "hour": 0,
+      "mean_actual": 0.08337,
+      "mean_pred": 0.08292,
+      "mae": 0.01889
+    },
+    {
+      "hour": 1,
+      "mean_actual": 0.08979,
+      "mean_pred": 0.08962,
+      "mae": 0.01872
+    },
+    {
+      "hour": 2,
+      "mean_actual": 0.08737,
+      "mean_pred": 0.08747,
+      "mae": 0.0185
+    },
+    {
+      "hour": 3,
+      "mean_actual": 0.09133,
+      "mean_pred": 0.09164,
+      "mae": 0.01767
+    },
+    {
+      "hour": 4,
+      "mean_actual": 0.10168,
+      "mean_pred": 0.10127,
+      "mae": 0.01887
+    },
+    {
+      "hour": 5,
+      "mean_actual": 0.10437,
+      "mean_pred": 0.10458,
+      "mae": 0.01847
+    },
+    {
+      "hour": 6,
+      "mean_actual": 0.10391,
+      "mean_pred": 0.10403,
+      "mae": 0.01824
+    },
+    {
+      "hour": 7,
+      "mean_actual": 0.1062,
+      "mean_pred": 0.10631,
+      "mae": 0.01817
+    },
+    {
+      "hour": 8,
+      "mean_actual": 0.10615,
+      "mean_pred": 0.10694,
+      "mae": 0.01807
+    },
+    {
+      "hour": 9,
+      "mean_actual": 0.10923,
+      "mean_pred": 0.10903,
+      "mae": 0.01819
+    },
+    {
+      "hour": 10,
+      "mean_actual": 0.1116,
+      "mean_pred": 0.11163,
+      "mae": 0.01879
+    },
+    {
+      "hour": 11,
+      "mean_actual": 0.1173,
+      "mean_pred": 0.11684,
+      "mae": 0.01913
+    },
+    {
+      "hour": 12,
+      "mean_actual": 0.11477,
+      "mean_pred": 0.11482,
+      "mae": 0.01829
+    },
+    {
+      "hour": 13,
+      "mean_actual": 0.11631,
+      "mean_pred": 0.1167,
+      "mae": 0.0186
+    },
+    {
+      "hour": 14,
+      "mean_actual": 0.10717,
+      "mean_pred": 0.10691,
+      "mae": 0.01855
+    },
+    {
+      "hour": 15,
+      "mean_actual": 0.08316,
+      "mean_pred": 0.08312,
+      "mae": 0.01702
+    },
+    {
+      "hour": 16,
+      "mean_actual": 0.07007,
+      "mean_pred": 0.07028,
+      "mae": 0.0166
+    },
+    {
+      "hour": 17,
+      "mean_actual": 0.0589,
+      "mean_pred": 0.05921,
+      "mae": 0.0145
+    },
+    {
+      "hour": 18,
+      "mean_actual": 0.04879,
+      "mean_pred": 0.04984,
+      "mae": 0.01346
+    },
+    {
+      "hour": 19,
+      "mean_actual": 0.04211,
+      "mean_pred": 0.04378,
+      "mae": 0.01194
+    },
+    {
+      "hour": 20,
+      "mean_actual": 0.04378,
+      "mean_pred": 0.04438,
+      "mae": 0.01211
+    },
+    {
+      "hour": 21,
+      "mean_actual": 0.05695,
+      "mean_pred": 0.05743,
+      "mae": 0.01421
+    },
+    {
+      "hour": 22,
+      "mean_actual": 0.07454,
+      "mean_pred": 0.07411,
+      "mae": 0.01509
+    },
+    {
+      "hour": 23,
+      "mean_actual": 0.09252,
+      "mean_pred": 0.09256,
+      "mae": 0.01785
+    }
+  ],
+  "road_errors": [
+    {
+      "road_type": "Highway",
+      "count": 3560,
+      "mean_actual": 0.61076,
+      "mae": 0.04639
+    },
+    {
+      "road_type": "Residential",
+      "count": 69230,
+      "mean_actual": 0.05721,
+      "mae": 0.0159
+    },
+    {
+      "road_type": "Street",
+      "count": 3909,
+      "mean_actual": 0.27316,
+      "mae": 0.0241
+    },
+    {
+      "road_type": "Unknown",
+      "count": 600,
+      "mean_actual": 0.09826,
+      "mae": 0.02465
+    }
+  ]
+}

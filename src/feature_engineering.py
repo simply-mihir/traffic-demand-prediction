@@ -348,9 +348,19 @@ class SpatioTemporalFeatureBuilder(BaseEstimator, TransformerMixin):
         dists = ((pts[:, None, :] - self.cluster_centers_[None, :, :]) ** 2).sum(axis=2)
         out["geo_cluster"] = dists.argmin(axis=1).astype(int)
 
-        out["gh_pre4"] = raw["gh4"].map(self.cat_vocabs_["gh_pre4"]).fillna(-1).astype(int)
-        out["gh_pre5"] = raw["gh5"].map(self.cat_vocabs_["gh_pre5"]).fillna(-1).astype(int)
-        out["gh_code"] = raw["geohash"].map(self.cat_vocabs_["gh_code"]).fillna(-1).astype(int)
+        gh4_list = raw["gh4"].tolist()
+        gh5_list = raw["gh5"].tolist()
+        road_list = raw["RoadType"].tolist()
+        weath_list = raw["Weather"].tolist()
+        v_p4 = self.cat_vocabs_["gh_pre4"]
+        v_p5 = self.cat_vocabs_["gh_pre5"]
+        v_gh = self.cat_vocabs_["gh_code"]
+        v_rd = self.cat_vocabs_["RoadType"]
+        v_wt = self.cat_vocabs_["Weather"]
+
+        out["gh_pre4"] = np.array([v_p4.get(x, -1) for x in gh4_list], dtype=int)
+        out["gh_pre5"] = np.array([v_p5.get(x, -1) for x in gh5_list], dtype=int)
+        out["gh_code"] = np.array([v_gh.get(x, -1) for x in gh_list], dtype=int)
 
         out["NumberofLanes"] = (
             pd.Series(raw["NumberofLanes"]).fillna(self.lanes_median_).to_numpy(dtype=float)
@@ -358,18 +368,18 @@ class SpatioTemporalFeatureBuilder(BaseEstimator, TransformerMixin):
         out["Temperature"] = (
             pd.Series(raw["Temperature"]).fillna(self.temp_median_).to_numpy(dtype=float)
         )
-        out["LargeVehicles"] = (
-            raw["LargeVehicles"]
-            .str.lower()
-            .map({"allowed": 1, "not allowed": 0})
-            .fillna(-1)
-            .astype(int)
+        lv_map = {"allowed": 1, "not allowed": 0}
+        lm_map = {"yes": 1, "no": 0}
+        out["LargeVehicles"] = np.array(
+            [lv_map.get(str(x).lower(), -1) for x in raw["LargeVehicles"].tolist()],
+            dtype=int,
         )
-        out["Landmarks"] = (
-            raw["Landmarks"].str.lower().map({"yes": 1, "no": 0}).fillna(-1).astype(int)
+        out["Landmarks"] = np.array(
+            [lm_map.get(str(x).lower(), -1) for x in raw["Landmarks"].tolist()],
+            dtype=int,
         )
-        out["RoadType"] = raw["RoadType"].map(self.cat_vocabs_["RoadType"]).fillna(-1).astype(int)
-        out["Weather"] = raw["Weather"].map(self.cat_vocabs_["Weather"]).fillna(-1).astype(int)
+        out["RoadType"] = np.array([v_rd.get(x, -1) for x in road_list], dtype=int)
+        out["Weather"] = np.array([v_wt.get(x, -1) for x in weath_list], dtype=int)
         return out
 
     def _apply_target_state(self, raw: pd.DataFrame, state: dict[str, Any]) -> pd.DataFrame:
@@ -379,19 +389,20 @@ class SpatioTemporalFeatureBuilder(BaseEstimator, TransformerMixin):
 
         for cols in TE_SPECS:
             name = "te_" + "_".join(cols)
-            mapping = state["te_maps"][name]
-            out[name] = mkkey(raw, cols).map(mapping).fillna(gm).to_numpy(dtype=float)
+            mapping: dict[str, float] = state["te_maps"][name]
+            keys = mkkey(raw, cols).tolist()
+            out[name] = np.array([mapping.get(k, gm) for k in keys], dtype=float)
 
         rec_mean: dict[str, float] = state["rec_mean"]
         gh_mean: dict[str, float] = state["gh_mean"]
-        gh_series = raw["geohash"]
-        out["recent_gh"] = (
-            gh_series.map(rec_mean).fillna(gh_series.map(gh_mean)).fillna(gm).to_numpy(dtype=float)
+        gs = raw["geohash"].tolist()
+        out["recent_gh"] = np.array(
+            [rec_mean.get(g, gh_mean.get(g, gm)) for g in gs],
+            dtype=float,
         )
 
         prof_smooth: dict[tuple[str, int], float] = state["prof_smooth"]
         prof_raw: dict[tuple[str, int], float] = state["prof_raw"]
-        gs = raw["geohash"].tolist()
         ms = raw["mod"].tolist()
 
         d48_smooth = np.array(
