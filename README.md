@@ -46,6 +46,10 @@ Explore live model inference interactively — every control runs the fitted `Sp
 
 **[Streamlit Cloud](https://traffic-demand-prediction-simply-mihir.streamlit.app/)** | **[HuggingFace Spaces](https://simply-mihir-traffic-demand-prediction.hf.space)**
 
+<div align="center">
+<img src="assets/dashboard-demo.gif" alt="Dashboard demo: what-if simulation, city-wide 3D grid, and diagnostics" width="100%"/>
+</div>
+
 1. **Cell Forecaster & What-If Simulator** — 96-slot (15-min) Plotly forecast trajectory with 80% CQR uncertainty ribbon, roadway upgrade/weather override delta comparison, and live local **TreeSHAP** attribution chart.
 2. **City-Wide 3D Demand Grid** — Interactive **PyDeck** `ColumnLayer` scoring all **1,249 geohashes** simultaneously for any timestamp and weather scenario, paired with bottleneck corridor rankings.
 3. **Validation, Spatial & Drift Diagnostics** — Temporal forward-holdout vs OOF comparison, stacked ensemble Ridge weights, Moran's $I$ residual clustering reduction, and Day 48 → Day 49 PSI/KS regime-shift telemetry.
