@@ -233,7 +233,6 @@ traffic-demand-prediction/
 ├── app/
 │   ├── streamlit_app.py            # Live ML + 3D PyDeck + Plotly + TreeSHAP telemetry console
 │   ├── artifacts/                  # Privacy-safe compressed boosters, encoders & diagnostics
-│   ├── data/                       # Legacy aggregated profile CSVs
 │   └── .streamlit/config.toml
 ├── tests/
 │   ├── test_features.py            # Zero-leakage, vocabulary stability & single-row parity tests
