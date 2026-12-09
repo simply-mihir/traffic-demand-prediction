@@ -181,28 +181,13 @@ next-day records) so reported numbers reflect true forecasting performance rathe
 optimistic random split. See [`docs/APPROACH.md`](docs/APPROACH.md) for the full
 methodology, EDA, and ablations.
 
-### Feature ablation
-
-<div align="center">
-<img src="assets/ablation.png" alt="Ablation study" width="80%"/>
-</div>
-
-<p align="center"><i>Each row adds one feature group — geohash×time target encodings provide the single largest lift.</i></p>
-
-### Error analysis
-
-<div align="center">
-<img src="assets/error_by_hour.png" alt="Error by hour" width="80%"/>
-</div>
-
-<p align="center"><i>Errors peak during high-demand hours; the model slightly under-predicts demand spikes.</i></p>
 ---
 
 ##  Quickstart
 
 ```bash
 # 1. clone & install
-git clone https://github.com/USERNAME/traffic-demand-prediction.git
+git clone https://github.com/simply-mihir/traffic-demand-prediction.git
 cd traffic-demand-prediction
 pip install -r requirements.txt          # LightGBM/XGBoost/CatBoost optional; HGBR fallback works
 

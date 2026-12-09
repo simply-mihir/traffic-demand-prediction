@@ -1,41 +1,92 @@
-"""CI helper: generate a tiny synthetic dataset, run the pipeline, validate output.
-Kept dependency-light (pandas, numpy, scikit-learn) so CI installs fast."""
-import os, subprocess, sys
-import numpy as np, pandas as pd
+"""CI helper: generate a tiny synthetic dataset in an isolated temp dir, run the pipeline, validate output.
 
-os.makedirs("data", exist_ok=True)
-rng = np.random.default_rng(0)
-B32 = "0123456789bcdefghjkmnpqrstuvwxyz"
-geos = ["".join(rng.choice(list(B32), 6)) for _ in range(20)]
+Kept dependency-light (pandas, numpy, scikit-learn) and isolated from ./data/
+so running smoke tests locally never overwrites real training/test CSVs.
+"""
 
-def make(n, day, slots):
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+
+def make_synthetic_frame(
+    rng: np.random.Generator, geos: list[str], n: int, day: int, slots: range
+) -> pd.DataFrame:
     rows = []
-    slots = list(slots)
+    slot_list = list(slots)
     for _ in range(n):
-        s = int(rng.choice(slots))
-        rows.append(dict(
-            geohash=rng.choice(geos), day=day,
-            timestamp=f"{s//4}:{(s%4)*15}",
-            RoadType=rng.choice(["A", "B", "C"]), NumberofLanes=int(rng.integers(1, 6)),
-            LargeVehicles=rng.choice(["allowed", "not allowed"]),
-            Landmarks=rng.choice(["yes", "no"]),
-            Temperature=round(float(rng.normal(20, 5)), 1),
-            Weather=rng.choice(["clear", "rain", "clouds"])))
+        s = int(rng.choice(slot_list))
+        rows.append(
+            {
+                "geohash": str(rng.choice(geos)),
+                "day": day,
+                "timestamp": f"{s // 4}:{(s % 4) * 15}",
+                "RoadType": str(rng.choice(["Highway", "Residential", "Street"])),
+                "NumberofLanes": int(rng.integers(1, 6)),
+                "LargeVehicles": str(rng.choice(["Allowed", "Not Allowed"])),
+                "Landmarks": str(rng.choice(["Yes", "No"])),
+                "Temperature": round(float(rng.normal(22, 5)), 1),
+                "Weather": str(rng.choice(["Sunny", "Rainy", "Foggy", "Snowy"])),
+            }
+        )
     return pd.DataFrame(rows)
 
-tr = pd.concat([make(800, 48, range(96)), make(80, 49, range(9))], ignore_index=True)
-tr["demand"] = rng.uniform(0, 1, len(tr)).round(4)
-tr.insert(0, "Index", range(len(tr)))
-te = make(200, 49, range(9, 56)); te.insert(0, "Index", range(len(te)))
-tr.to_csv("data/train.csv", index=False)
-te.to_csv("data/test.csv", index=False)
-pd.DataFrame({"Index": te["Index"][:5], "demand": [0]*5}).to_csv("data/sample_submission.csv", index=False)
-print("synthetic data ready:", tr.shape, te.shape)
 
-subprocess.run([sys.executable, "src/solution.py"], check=True)
+def main() -> None:
+    rng = np.random.default_rng(0)
+    b32 = "0123456789bcdefghjkmnpqrstuvwxyz"
+    geos = ["qp02" + "".join(rng.choice(list(b32), 2)) for _ in range(20)]
 
-s = pd.read_csv("submission.csv")
-assert list(s.columns) == ["Index", "demand"], s.columns
-assert s["demand"].notna().all(), "NaNs in predictions"
-assert s["demand"].between(0, 1).all(), "predictions outside [0,1]"
-print("submission OK:", s.shape)
+    with tempfile.TemporaryDirectory(prefix="traffic_smoke_") as tmp:
+        tmp_dir = Path(tmp)
+        train_path = tmp_dir / "train.csv"
+        test_path = tmp_dir / "test.csv"
+        sample_path = tmp_dir / "sample_submission.csv"
+        out_path = tmp_dir / "submission.csv"
+
+        tr = pd.concat(
+            [
+                make_synthetic_frame(rng, geos, 800, 48, range(96)),
+                make_synthetic_frame(rng, geos, 80, 49, range(9)),
+            ],
+            ignore_index=True,
+        )
+        tr["demand"] = rng.uniform(0, 1, len(tr)).round(4)
+        tr.insert(0, "Index", range(len(tr)))
+
+        te = make_synthetic_frame(rng, geos, 200, 49, range(9, 56))
+        te.insert(0, "Index", range(len(te)))
+
+        tr.to_csv(train_path, index=False)
+        te.to_csv(test_path, index=False)
+        pd.DataFrame({"Index": te["Index"][:5], "demand": [0.0] * 5}).to_csv(
+            sample_path, index=False
+        )
+        print("synthetic data ready:", tr.shape, te.shape)
+
+        env = os.environ.copy()
+        env.update(
+            {
+                "TRAIN_PATH": str(train_path),
+                "TEST_PATH": str(test_path),
+                "SAMPLE_PATH": str(sample_path),
+                "OUT_PATH": str(out_path),
+            }
+        )
+        subprocess.run([sys.executable, "src/solution.py"], check=True, env=env)
+
+        sub = pd.read_csv(out_path)
+        assert list(sub.columns) == ["Index", "demand"], sub.columns
+        assert len(sub) == len(te), f"expected {len(te)} rows, got {len(sub)}"
+        assert sub["demand"].notna().all(), "NaNs in predictions"
+        assert sub["demand"].between(0, 1).all(), "predictions outside [0, 1]"
+        print("submission OK:", sub.shape)
+
+
+if __name__ == "__main__":
+    main()

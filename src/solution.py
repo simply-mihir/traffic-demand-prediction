@@ -13,6 +13,7 @@ is genuine day-to-day noise, so R^2=1.0 (score 100) is not attainable here.
 
 import os
 import warnings
+
 import numpy as np
 import pandas as pd
 from sklearn.model_selection import KFold
@@ -22,7 +23,7 @@ warnings.filterwarnings("ignore")
 TRAIN_PATH = os.environ.get("TRAIN_PATH", "data/train.csv")
 TEST_PATH = os.environ.get("TEST_PATH", "data/test.csv")
 SAMPLE_PATH = os.environ.get("SAMPLE_PATH", "data/sample_submission.csv")
-OUT_PATH = "submission.csv"
+OUT_PATH = os.environ.get("OUT_PATH", "submission.csv")
 SEED = 42
 
 _B32 = "0123456789bcdefghjkmnpqrstuvwxyz"
@@ -85,12 +86,7 @@ def base_features(df: pd.DataFrame) -> tuple:
         .fillna(-1)
     )
     out["Landmarks"] = (
-        df["Landmarks"]
-        .astype(str)
-        .str.strip()
-        .str.lower()
-        .map({"yes": 1, "no": 0})
-        .fillna(-1)
+        df["Landmarks"].astype(str).str.strip().str.lower().map({"yes": 1, "no": 0}).fillna(-1)
     )
     out["RoadType"] = df["RoadType"].astype("category").cat.codes
     out["Weather"] = df["Weather"].astype("category").cat.codes
@@ -310,13 +306,9 @@ def main():
             n += 1
     final = np.clip(pred / n, lo, hi)
     samp = pd.read_csv(SAMPLE_PATH)
-    sub = pd.DataFrame({"Index": test["Index"].values, "demand": final})[
-        list(samp.columns)
-    ]
+    sub = pd.DataFrame({"Index": test["Index"].values, "demand": final})[list(samp.columns)]
     assert sub.shape == (len(test), 2) and list(sub.columns) == list(samp.columns)
-    assert (sub["Index"].values == test["Index"].values).all() and sub[
-        "demand"
-    ].notna().all()
+    assert (sub["Index"].values == test["Index"].values).all() and sub["demand"].notna().all()
     sub.to_csv(OUT_PATH, index=False)
     print("wrote", OUT_PATH, sub.shape, "| mean", round(final.mean(), 4))
     print(sub.head())

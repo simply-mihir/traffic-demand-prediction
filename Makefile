@@ -19,7 +19,8 @@ lint:
 	mypy src/ --ignore-missing-imports
 
 clean:
-	rm -f submission.csv data/train.csv data/test.csv data/sample_submission.csv
+	rm -f submission.csv
+	rm -rf .pytest_cache .mypy_cache .ruff_cache
 	find . -name "__pycache__" -type d -exec rm -rf {} +
 	find . -name "*.pyc" -delete
 
