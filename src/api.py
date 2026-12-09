@@ -1,0 +1,227 @@
+"""FastAPI real-time & batch inference microservice for Traffic Demand Prediction.
+
+Endpoints:
+- ``GET  /health``                         Service & model readiness metadata
+- ``GET  /diagnostics``                    Validation, CQR, Moran's I, and PSI/KS drift telemetry
+- ``POST /predict``                        Single-query point + 80% CQR interval + TreeSHAP drivers
+- ``POST /predict/batch``                  Vectorized batch inference (up to 2,000 rows)
+- ``GET  /locations/{geohash}/trajectory`` 96-slot (15-min) 24-hour demand curve
+"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from typing import Any, Literal
+
+import pandas as pd
+from fastapi import FastAPI, HTTPException, Path, Query
+from pydantic import BaseModel, Field, field_validator
+
+from src.inference import TrafficDemandPredictor, classify_intensity
+
+_VALID_B32 = set("0123456789bcdefghjkmnpqrstuvwxyz")
+
+
+@lru_cache(maxsize=1)
+def get_predictor() -> TrafficDemandPredictor:
+    """Singleton predictor loaded once per worker process."""
+    return TrafficDemandPredictor()
+
+
+class ShapDriver(BaseModel):
+    feature: str
+    label: str
+    value: float
+    impact: float
+    shap_log: float
+
+
+class DemandQuery(BaseModel):
+    geohash: str = Field(..., min_length=4, max_length=12, examples=["qp02zt"])
+    hour: int = Field(8, ge=0, le=23, description="Hour of day in 24h format (0..23)")
+    minute: int = Field(30, ge=0, le=59, description="Minute of hour (0..59)")
+    road_type: Literal["Highway", "Residential", "Street"] = "Residential"
+    lanes: int = Field(2, ge=1, le=8)
+    large_vehicles: Literal["Allowed", "Not Allowed"] = "Not Allowed"
+    landmarks: Literal["Yes", "No"] = "No"
+    weather: Literal["Foggy", "Rainy", "Snowy", "Sunny"] = "Sunny"
+    temperature: float = Field(24.0, ge=-30.0, le=55.0)
+    day: int = Field(49, ge=1, le=366)
+    explain: bool = Field(True, description="Include exact TreeSHAP top feature attributions")
+
+    @field_validator("geohash")
+    @classmethod
+    def validate_geohash_chars(cls, v: str) -> str:
+        clean = v.strip().lower()
+        if not clean or any(ch not in _VALID_B32 for ch in clean):
+            raise ValueError(
+                "geohash must contain valid base-32 geohash characters (0-9, b-z excluding a, i, l, o)"
+            )
+        return clean
+
+
+class DemandPrediction(BaseModel):
+    geohash: str
+    lat: float
+    lon: float
+    timestamp: str
+    predicted_demand: float
+    lower_80: float
+    upper_80: float
+    intensity: Literal["low", "moderate", "high", "severe"]
+    base_demand: float = 0.0
+    top_drivers: list[ShapDriver] = Field(default_factory=list)
+    latency_ms: float
+
+
+class BatchDemandRequest(BaseModel):
+    items: list[DemandQuery] = Field(..., min_length=1, max_length=2000)
+
+
+class BatchPredictionItem(BaseModel):
+    geohash: str
+    timestamp: str
+    predicted_demand: float
+    lower_80: float
+    upper_80: float
+    intensity: Literal["low", "moderate", "high", "severe"]
+
+
+class BatchDemandResponse(BaseModel):
+    batch_size: int
+    latency_ms: float
+    per_item_ms: float
+    predictions: list[BatchPredictionItem]
+
+
+class HealthResponse(BaseModel):
+    status: str
+    model_version: str
+    backend: str
+    n_features: int
+    n_geohashes: int
+    conformal_empirical_coverage: float
+    demand_drift_status: str
+
+
+app = FastAPI(
+    title="Traffic Demand Prediction API",
+    description=(
+        "Spatio-temporal gradient-boosted traffic demand forecasting service with "
+        "Conformalized Quantile Regression (80% CQR intervals) and exact TreeSHAP explanations."
+    ),
+    version="5.0.0",
+)
+
+
+@app.get("/health", response_model=HealthResponse, tags=["System"])
+def health_check() -> HealthResponse:
+    pred = get_predictor()
+    meta = pred.metadata
+    return HealthResponse(
+        status="ok",
+        model_version=str(meta["model_version"]),
+        backend=str(meta["backend"]),
+        n_features=int(meta["n_features"]),
+        n_geohashes=int(meta["n_geohashes"]),
+        conformal_empirical_coverage=float(meta["conformal"]["calibrated_picp"]),
+        demand_drift_status=str(meta["drift_report"]["demand_drift_status"]),
+    )
+
+
+@app.get("/diagnostics", tags=["Diagnostics"])
+def get_diagnostics() -> dict[str, Any]:
+    return get_predictor().metadata
+
+
+@app.post("/predict", response_model=DemandPrediction, tags=["Inference"])
+def predict_single(query: DemandQuery) -> DemandPrediction:
+    pred = get_predictor()
+    res = pred.predict_one(
+        geohash=query.geohash,
+        hour=query.hour,
+        minute=query.minute,
+        road_type=query.road_type,
+        lanes=query.lanes,
+        large_vehicles=query.large_vehicles,
+        landmarks=query.landmarks,
+        weather=query.weather,
+        temperature=query.temperature,
+        day=query.day,
+        explain=query.explain,
+    )
+    return DemandPrediction(**res)
+
+
+@app.post("/predict/batch", response_model=BatchDemandResponse, tags=["Inference"])
+def predict_batch(req: BatchDemandRequest) -> BatchDemandResponse:
+    pred = get_predictor()
+    rows = [
+        {
+            "geohash": q.geohash,
+            "day": q.day,
+            "timestamp": f"{q.hour}:{q.minute}",
+            "RoadType": q.road_type,
+            "NumberofLanes": q.lanes,
+            "LargeVehicles": q.large_vehicles,
+            "Landmarks": q.landmarks,
+            "Temperature": q.temperature,
+            "Weather": q.weather,
+        }
+        for q in req.items
+    ]
+    res = pred.predict_df(pd.DataFrame(rows), explain=False)
+    items_out: list[BatchPredictionItem] = []
+    for i, q in enumerate(req.items):
+        val = round(float(res["point"][i]), 5)
+        items_out.append(
+            BatchPredictionItem(
+                geohash=q.geohash,
+                timestamp=f"{q.hour:02d}:{q.minute:02d}",
+                predicted_demand=val,
+                lower_80=round(float(res["lower_80"][i]), 5),
+                upper_80=round(float(res["upper_80"][i]), 5),
+                intensity=classify_intensity(val),  # type: ignore[arg-type]
+            )
+        )
+    lat_ms = float(res["latency_ms"])
+    n = len(req.items)
+    return BatchDemandResponse(
+        batch_size=n,
+        latency_ms=lat_ms,
+        per_item_ms=round(lat_ms / n, 4),
+        predictions=items_out,
+    )
+
+
+@app.get("/locations/{geohash}/trajectory", tags=["Inference"])
+def location_trajectory(
+    geohash: str = Path(..., min_length=4, max_length=12),
+    road_type: Literal["Highway", "Residential", "Street"] | None = Query(None),
+    lanes: int | None = Query(None, ge=1, le=8),
+    weather: Literal["Foggy", "Rainy", "Snowy", "Sunny"] | None = Query(None),
+    temperature: float | None = Query(None, ge=-30.0, le=55.0),
+) -> dict[str, Any]:
+    clean_gh = geohash.strip().lower()
+    if any(ch not in _VALID_B32 for ch in clean_gh):
+        raise HTTPException(status_code=422, detail="Invalid base-32 geohash string.")
+
+    pred = get_predictor()
+    defaults = pred.location_defaults(clean_gh)
+    curve = pred.predict_24h_curve(
+        geohash=clean_gh,
+        road_type=road_type or str(defaults["default_road_type"]),
+        lanes=lanes if lanes is not None else int(defaults["default_lanes"]),
+        large_vehicles=str(defaults["default_large_vehicles"]),
+        landmarks=str(defaults["default_landmarks"]),
+        weather=weather or str(defaults["default_weather"]),
+        temperature=temperature
+        if temperature is not None
+        else float(defaults["default_temperature"]),
+    )
+    return {
+        "geohash": clean_gh,
+        "known_in_catalog": clean_gh in pred.location_catalog,
+        "location_stats": defaults,
+        "slots": curve.round(5).to_dict(orient="records"),
+    }
