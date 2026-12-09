@@ -270,6 +270,15 @@ CSS = """
         font-size: 0.9rem !important;
     }
 
+    .sb-link {
+        display: inline-block;
+        margin-top: 18px;
+        font-size: 0.8rem;
+        color: var(--accent-bright) !important;
+        text-decoration: none;
+    }
+    .sb-link:hover { text-decoration: underline; }
+
     .footer-note {
         margin-top: 36px;
         padding-top: 16px;
@@ -285,6 +294,9 @@ CSS = """
 </style>
 """
 st.markdown(CSS, unsafe_allow_html=True)
+
+
+REPO_URL = "https://github.com/simply-mihir/traffic-demand-prediction"
 
 
 @st.cache_resource
@@ -448,6 +460,11 @@ with st.sidebar:
         45.0,
         float(loc_info["default_temperature"]),
         0.5,
+    )
+
+    st.markdown(
+        f'<a class="sb-link" href="{REPO_URL}" target="_blank" rel="noopener">View on GitHub ↗</a>',
+        unsafe_allow_html=True,
     )
 
 
@@ -1031,6 +1048,7 @@ st.markdown(
     f"""
     <div class="footer-note">
         <span>Traffic Demand Prediction v{meta["model_version"]} · Spatio-Temporal GBDT + Conformal CQR + TreeSHAP</span>
+        <a href="{REPO_URL}" target="_blank" rel="noopener" style="color: var(--accent-bright)">GitHub repository ↗</a>
         <span>Privacy-safe serving: fitted encoders &amp; compressed trees only (zero raw competition rows exposed)</span>
     </div>
     """,

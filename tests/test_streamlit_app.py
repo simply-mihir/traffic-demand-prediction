@@ -17,6 +17,7 @@ def test_streamlit_dashboard_renders_and_reacts_to_whatif_controls() -> None:
     initial_html = " ".join(m.value for m in at.markdown)
     assert "Predicted normalized demand" in initial_html
     assert "24h forecast peak" in initial_html
+    assert "github.com/simply-mihir/traffic-demand-prediction" in initial_html
 
     # Enable custom roadway infrastructure override and flip Road type + Weather
     at.toggle[0].set_value(True).run()
