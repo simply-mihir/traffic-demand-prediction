@@ -1,0 +1,25 @@
+# Fly.io config for the API and web console. Deploy with the steps in deploy/fly/README.md.
+# The app name must be globally unique on Fly: change it here if "traffic-demand-api" is taken.
+app = "traffic-demand-api"
+primary_region = "bom"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[http_service]
+  internal_port = 7860
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [[http_service.checks]]
+    method = "GET"
+    path = "/health"
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "30s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "1gb"

@@ -65,7 +65,7 @@ make app                      # Streamlit dashboard at http://localhost:8501
 
 The console is also published to GitHub Pages at <https://simply-mihir.github.io/traffic-demand-prediction/>. Pages is static, so it needs a hosted API: set `window.CORRIDOR_API` in `web/config.js` (or open the page with `?api=https://your-api-host`) and set `CORS_ORIGINS` on the API if you use a different origin.
 
-To host the API for the Pages site, `make space` assembles a Hugging Face Docker Space in `dist/hf-api` (see `deploy/hf-api/`). Create a Docker Space, push that folder to it, then put the Space URL (`https://<user>-<space>.hf.space`) in `web/config.js`.
+To host the API for the Pages site, `make space` assembles a Docker build folder in `dist/hf-api` that also contains a `fly.toml`. Follow `deploy/fly/README.md` to deploy it to Fly.io, then put the resulting URL in `web/config.js`.
 
 Cross-links default to the local ports above. For hosted deployments set `STREAMLIT_URL` on the API service and `WEB_CONSOLE_URL` on the Streamlit app.
 

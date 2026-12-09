@@ -13,4 +13,5 @@ cp -R "$root/src" "$out/src"
 cp -R "$root/web" "$out/web"
 cp -R "$root/app/artifacts" "$out/app/artifacts"
 find "$out" -name "__pycache__" -type d -prune -exec rm -rf {} +
+cp "$root/deploy/fly/fly.toml" "$out/fly.toml"
 echo "Space files ready in $out"
