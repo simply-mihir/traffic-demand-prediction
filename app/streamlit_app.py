@@ -1,458 +1,1065 @@
-"""
-Traffic Demand Prediction — Interactive Demo
-Glass-morphism UI · loads precomputed profiles (no raw data needed)
+"""Traffic Demand Prediction — Live Spatio-Temporal ML & Geospatial Telemetry Console.
+
+Runs real-time LightGBM point + Conformalized Quantile Regression (80% CQR interval)
+inference with exact TreeSHAP explanations across 1,249 urban geohash cells.
 """
 
-import json as _json
-import streamlit as st
-import numpy as np
-import pandas as pd
+from __future__ import annotations
+
+import sys
 from pathlib import Path
 
-_B32 = "0123456789bcdefghjkmnpqrstuvwxyz"
-_DEC = {c: i for i, c in enumerate(_B32)}
+import numpy as np
+import pandas as pd
+import plotly.graph_objects as go
+import pydeck as pdk
+import streamlit as st
 
+_ROOT = Path(__file__).resolve().parents[1]
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
 
-def decode_geohash(gh: str) -> tuple:
-    """Decode a geohash6 string to (latitude, longitude)."""
-    lat, lon, is_lon = [-90.0, 90.0], [-180.0, 180.0], True
-    for ch in str(gh).lower():
-        cd = _DEC.get(ch)
-        if cd is None:
-            continue
-        for mask in (16, 8, 4, 2, 1):
-            if is_lon:
-                mid = (lon[0] + lon[1]) / 2
-                lon[0 if cd & mask else 1] = mid
-            else:
-                mid = (lat[0] + lat[1]) / 2
-                lat[0 if cd & mask else 1] = mid
-            is_lon = not is_lon
-    return (lat[0] + lat[1]) / 2, (lon[0] + lon[1]) / 2
-
+from src.inference import TrafficDemandPredictor  # noqa: E402
 
 st.set_page_config(
-    page_title="Traffic Demand Prediction",
-    page_icon="",
+    page_title="Urban Traffic Demand Telemetry",
+    page_icon="◈",
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
 # ---------------------------------------------------------------------------
-# CSS (same glass-morphism multi-accent theme)
+# Architectural Dark Slate + Single Signal-Teal Accent CSS
 # ---------------------------------------------------------------------------
 CSS = """
 <style>
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap');
+    @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Outfit:wght@400;500;600;700;800&display=swap');
+
+    :root {
+        --bg-base: #0a0e14;
+        --bg-panel: #111722;
+        --bg-elevated: #161e2e;
+        --border-subtle: rgba(148, 163, 184, 0.13);
+        --border-accent: rgba(20, 184, 166, 0.38);
+        --text-primary: #e5e7eb;
+        --text-secondary: #94a3b8;
+        --text-muted: #64748b;
+        --accent: #14b8a6;
+        --accent-bright: #2dd4bf;
+    }
+
     .stApp {
-        background: #0c1220;
+        background-color: var(--bg-base);
         background-image:
-            radial-gradient(ellipse 80% 60% at 10% 20%, rgba(56,189,248,0.07) 0%, transparent 60%),
-            radial-gradient(ellipse 60% 50% at 85% 15%, rgba(167,139,250,0.06) 0%, transparent 55%),
-            radial-gradient(ellipse 70% 60% at 50% 90%, rgba(244,114,182,0.04) 0%, transparent 50%),
-            radial-gradient(ellipse 50% 40% at 20% 70%, rgba(52,211,153,0.035) 0%, transparent 50%);
-        font-family: 'Inter', sans-serif;
+            radial-gradient(ellipse 75% 45% at 15% 0%, rgba(20, 184, 166, 0.08) 0%, transparent 65%),
+            radial-gradient(ellipse 55% 40% at 90% 10%, rgba(30, 41, 59, 0.45) 0%, transparent 60%);
+        font-family: 'Outfit', -apple-system, BlinkMacSystemFont, sans-serif;
+        color: var(--text-primary);
     }
-    #MainMenu, footer, header {visibility: hidden;}
+
+    #MainMenu, footer { visibility: hidden; }
+
+    .block-container {
+        max-width: 1380px;
+        padding-top: 1.8rem;
+        padding-bottom: 3rem;
+    }
+
     section[data-testid="stSidebar"] {
-        background: rgba(12, 16, 28, 0.88) !important;
-        backdrop-filter: blur(24px) !important;
-        -webkit-backdrop-filter: blur(24px) !important;
-        border-right: 1px solid rgba(56, 189, 248, 0.08) !important;
+        background-color: #0d121b !important;
+        border-right: 1px solid var(--border-subtle) !important;
     }
+
     section[data-testid="stSidebar"] label {
-        color: #8892b0 !important; font-weight: 500 !important;
-        font-size: 0.82rem !important; letter-spacing: 0.03em; text-transform: uppercase;
+        color: var(--text-secondary) !important;
+        font-weight: 500 !important;
+        font-size: 0.82rem !important;
     }
-    .sidebar-title {
-        font-size: 1.1rem; font-weight: 800; letter-spacing: -0.02em;
-        background: linear-gradient(135deg, #38bdf8, #34d399);
-        -webkit-background-clip: text; -webkit-text-fill-color: transparent;
-        background-clip: text; margin-bottom: 8px;
+
+    /* Native bordered container upgrade (replaces broken raw HTML wrapper divs) */
+    div[data-testid="stVerticalBlockBorderWrapper"] {
+        background: var(--bg-panel) !important;
+        border: 1px solid var(--border-subtle) !important;
+        border-radius: 12px !important;
+        box-shadow: 0 10px 28px rgba(3, 7, 18, 0.45) !important;
     }
-    .sidebar-sub { color: #4a5270; font-size: 0.78rem; margin-bottom: 20px;
-        padding-bottom: 16px; border-bottom: 1px solid rgba(255,255,255,0.04); }
-    .sidebar-section { color: #5a6280; font-size: 0.7rem; font-weight: 700;
-        text-transform: uppercase; letter-spacing: 0.12em; margin: 20px 0 8px 0; }
-    .hero-title {
-        font-size: 2.8rem; font-weight: 900; line-height: 1.1; letter-spacing: -0.04em;
-        background: linear-gradient(135deg, #e2e8f0 0%, #f472b6 35%, #fbbf24 65%, #34d399 100%);
-        -webkit-background-clip: text; -webkit-text-fill-color: transparent;
-        background-clip: text; margin-bottom: 8px;
+
+    .sb-brand {
+        font-size: 1.05rem;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        color: var(--text-primary);
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 4px;
     }
-    .hero-sub { color: #4a5270; font-size: 0.95rem; margin-bottom: 24px; line-height: 1.5; }
-    .tag-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 20px; }
-    .tag-coral { background: rgba(255,107,107,0.1); color: #ff6b6b;
-        border: 1px solid rgba(255,107,107,0.2); display: inline-block;
-        border-radius: 100px; padding: 5px 16px; font-size: 0.72rem;
-        font-weight: 600; letter-spacing: 0.04em; }
-    .tag-blue { background: rgba(56,189,248,0.1); color: #38bdf8;
-        border: 1px solid rgba(56,189,248,0.2); display: inline-block;
-        border-radius: 100px; padding: 5px 16px; font-size: 0.72rem;
-        font-weight: 600; letter-spacing: 0.04em; }
-    .tag-mint { background: rgba(52,211,153,0.1); color: #34d399;
-        border: 1px solid rgba(52,211,153,0.2); display: inline-block;
-        border-radius: 100px; padding: 5px 16px; font-size: 0.72rem;
-        font-weight: 600; letter-spacing: 0.04em; }
-    .tag-amber { background: rgba(251,191,36,0.1); color: #fbbf24;
-        border: 1px solid rgba(251,191,36,0.2); display: inline-block;
-        border-radius: 100px; padding: 5px 16px; font-size: 0.72rem;
-        font-weight: 600; letter-spacing: 0.04em; }
-    .metric-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin: 24px 0; }
-    .m-card { background: rgba(255,255,255,0.025); backdrop-filter: blur(20px);
-        -webkit-backdrop-filter: blur(20px); border: 1px solid rgba(255,255,255,0.05);
-        border-radius: 16px; padding: 28px 24px; text-align: center;
-        transition: all 0.35s cubic-bezier(0.4,0,0.2,1);
-        position: relative; overflow: hidden; }
-    .m-card::before { content: ''; position: absolute; top: 0; left: 0; right: 0;
-        height: 3px; border-radius: 16px 16px 0 0; }
-    .m-card:hover { transform: translateY(-3px); }
-    .m-coral::before { background: linear-gradient(90deg, #ff6b6b, #fbbf24); }
-    .m-coral:hover { box-shadow: 0 16px 48px rgba(255,107,107,0.12);
-        border-color: rgba(255,107,107,0.15); }
-    .m-blue::before { background: linear-gradient(90deg, #38bdf8, #a78bfa); }
-    .m-blue:hover { box-shadow: 0 16px 48px rgba(56,189,248,0.12);
-        border-color: rgba(56,189,248,0.15); }
-    .m-mint::before { background: linear-gradient(90deg, #34d399, #38bdf8); }
-    .m-mint:hover { box-shadow: 0 16px 48px rgba(52,211,153,0.12);
-        border-color: rgba(52,211,153,0.15); }
-    .m-label { color: #5a6280; font-size: 0.7rem; font-weight: 700;
-        text-transform: uppercase; letter-spacing: 0.1em; margin-bottom: 10px; }
-    .m-sub { color: #3d4560; font-size: 0.76rem; margin-top: 8px; }
-    .m-val-coral { font-size: 2.2rem; font-weight: 900; line-height: 1.2;
-        background: linear-gradient(135deg, #ff6b6b, #fbbf24);
-        -webkit-background-clip: text; -webkit-text-fill-color: transparent;
-        background-clip: text; }
-    .m-val-blue { font-size: 1.6rem; font-weight: 800; line-height: 1.2;
-        background: linear-gradient(135deg, #38bdf8, #a78bfa);
-        -webkit-background-clip: text; -webkit-text-fill-color: transparent;
-        background-clip: text; }
-    .m-val-mint { font-size: 1.2rem; font-weight: 700; line-height: 1.3;
-        background: linear-gradient(135deg, #34d399, #38bdf8);
-        -webkit-background-clip: text; -webkit-text-fill-color: transparent;
-        background-clip: text; }
-    .sh { font-size: 1.05rem; font-weight: 700; letter-spacing: -0.01em;
-        margin: 36px 0 14px 0; padding-bottom: 10px;
-        border-bottom: 1px solid rgba(255,255,255,0.04);
-        display: flex; align-items: center; gap: 10px; }
-    .sh-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
-    .sh-coral { color: #d4a0a0; }
-    .sh-coral .sh-dot { background: #ff6b6b; box-shadow: 0 0 12px rgba(255,107,107,0.4); }
-    .sh-blue { color: #9ab8d4; }
-    .sh-blue .sh-dot { background: #38bdf8; box-shadow: 0 0 12px rgba(56,189,248,0.4); }
-    .sh-mint { color: #8ec5b0; }
-    .sh-mint .sh-dot { background: #34d399; box-shadow: 0 0 12px rgba(52,211,153,0.4); }
-    .sh-amber { color: #c4ad78; }
-    .sh-amber .sh-dot { background: #fbbf24; box-shadow: 0 0 12px rgba(251,191,36,0.4); }
-    .glass { background: rgba(255,255,255,0.02); backdrop-filter: blur(16px);
-        -webkit-backdrop-filter: blur(16px); border: 1px solid rgba(255,255,255,0.05);
-        border-radius: 16px; padding: 24px; margin: 8px 0; transition: all 0.3s ease; }
-    .glass:hover { border-color: rgba(255,255,255,0.08); background: rgba(255,255,255,0.03); }
-    .s-row { display: flex; justify-content: space-between; padding: 12px 4px;
-        border-bottom: 1px solid rgba(255,255,255,0.025); font-size: 0.88rem; }
-    .s-lbl { color: #5a6280; font-weight: 500; }
-    .s-val { font-weight: 600; }
-    .s-val-coral { color: #ff6b6b; }
-    .s-val-blue { color: #38bdf8; }
-    .s-val-mint { color: #34d399; }
-    .s-val-amber { color: #fbbf24; }
-    .s-val-lav { color: #a78bfa; }
-    .s-val-rose { color: #f472b6; }
-    .aurora-div { height: 1px; margin: 36px 0; border: none;
-        background: linear-gradient(90deg, transparent, rgba(255,107,107,0.15),
-        rgba(56,189,248,0.15), rgba(52,211,153,0.15), transparent); }
-    .app-foot { text-align: center; padding: 48px 0 24px 0; font-size: 0.76rem;
-        color: #2a2f42; letter-spacing: 0.03em; }
-    .app-foot span { background: linear-gradient(90deg, #ff6b6b, #38bdf8, #34d399);
-        -webkit-background-clip: text; -webkit-text-fill-color: transparent;
-        background-clip: text; font-weight: 700; }
-    .stSelectbox > div > div { background: rgba(255,255,255,0.03) !important;
-        border-color: rgba(255,255,255,0.06) !important; border-radius: 10px !important; }
-    div[data-testid="stMetric"] { display: none; }
-    div[data-baseweb="select"] > div { background: rgba(255,255,255,0.03) !important; }
-    .stSlider > div > div > div > div {
-        background: linear-gradient(90deg, #38bdf8, #34d399) !important; }
+    .sb-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 2px;
+        background: var(--accent-bright);
+        box-shadow: 0 0 10px rgba(45, 212, 191, 0.6);
+        display: inline-block;
+    }
+    .sb-caption {
+        color: var(--text-muted);
+        font-size: 0.78rem;
+        line-height: 1.45;
+        padding-bottom: 14px;
+        margin-bottom: 12px;
+        border-bottom: 1px solid var(--border-subtle);
+    }
+    .sb-group {
+        color: var(--text-muted);
+        font-size: 0.72rem;
+        font-weight: 600;
+        letter-spacing: 0.06em;
+        margin: 16px 0 6px 0;
+    }
+
+    .top-header {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: flex-end;
+        gap: 16px;
+        margin-bottom: 20px;
+        padding-bottom: 18px;
+        border-bottom: 1px solid var(--border-subtle);
+    }
+    .eyebrow {
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 0.73rem;
+        font-weight: 500;
+        color: var(--accent-bright);
+        letter-spacing: 0.04em;
+        margin-bottom: 6px;
+    }
+    .page-title {
+        font-size: 2.15rem;
+        font-weight: 800;
+        letter-spacing: -0.035em;
+        line-height: 1.12;
+        color: #f8fafc;
+        margin: 0;
+        text-wrap: balance;
+    }
+    .page-lead {
+        color: var(--text-secondary);
+        font-size: 0.94rem;
+        line-height: 1.55;
+        max-width: 66ch;
+        margin: 6px 0 0 0;
+    }
+    .telemetry-badge {
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 0.74rem;
+        color: var(--text-secondary);
+        background: var(--bg-panel);
+        border: 1px solid var(--border-subtle);
+        border-radius: 8px;
+        padding: 8px 12px;
+        font-variant-numeric: tabular-nums;
+    }
+    .telemetry-badge strong {
+        color: var(--accent-bright);
+        font-weight: 600;
+    }
+
+    /* Asymmetric 4-card KPI telemetry strip */
+    .kpi-strip {
+        display: grid;
+        grid-template-columns: 1.35fr 1.2fr 1fr 1fr;
+        gap: 14px;
+        margin-bottom: 22px;
+    }
+    @media (max-width: 960px) {
+        .kpi-strip { grid-template-columns: 1fr 1fr; }
+    }
+    .kpi-card {
+        background: var(--bg-panel);
+        border: 1px solid var(--border-subtle);
+        border-radius: 10px;
+        padding: 18px 20px;
+        transition: border-color 0.2s ease, transform 0.2s ease;
+    }
+    .kpi-card:hover {
+        border-color: var(--border-accent);
+        transform: translateY(-1px);
+    }
+    .kpi-card-primary {
+        border-left: 3px solid var(--accent-bright);
+        background: linear-gradient(180deg, rgba(20, 184, 166, 0.06) 0%, var(--bg-panel) 100%);
+    }
+    .kpi-label {
+        font-size: 0.76rem;
+        font-weight: 500;
+        color: var(--text-secondary);
+        margin-bottom: 8px;
+    }
+    .kpi-value {
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 1.75rem;
+        font-weight: 700;
+        letter-spacing: -0.03em;
+        color: #f8fafc;
+        font-variant-numeric: tabular-nums;
+        line-height: 1.15;
+    }
+    .kpi-value-accent {
+        color: var(--accent-bright);
+    }
+    .kpi-meta {
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 0.74rem;
+        color: var(--text-muted);
+        margin-top: 8px;
+        font-variant-numeric: tabular-nums;
+    }
+    .tier-tag {
+        display: inline-block;
+        padding: 2px 8px;
+        border-radius: 4px;
+        font-size: 0.7rem;
+        font-weight: 600;
+        text-transform: lowercase;
+    }
+    .tier-low { background: rgba(45, 212, 191, 0.14); color: #2dd4bf; }
+    .tier-moderate { background: rgba(234, 179, 8, 0.15); color: #facc15; }
+    .tier-high { background: rgba(249, 115, 22, 0.16); color: #fb923c; }
+    .tier-severe { background: rgba(239, 68, 68, 0.18); color: #f87171; }
+
+    .panel-heading {
+        font-size: 0.98rem;
+        font-weight: 600;
+        color: #f1f5f9;
+        margin: 0 0 4px 0;
+        letter-spacing: -0.01em;
+    }
+    .panel-sub {
+        font-size: 0.8rem;
+        color: var(--text-muted);
+        margin: 0 0 12px 0;
+        line-height: 1.45;
+    }
+
+    .kv-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.83rem;
+    }
+    .kv-table td {
+        padding: 8px 2px;
+        border-bottom: 1px solid rgba(148, 163, 184, 0.08);
+    }
+    .kv-table td:first-child {
+        color: var(--text-secondary);
+    }
+    .kv-table td:last-child {
+        text-align: right;
+        font-family: 'JetBrains Mono', monospace;
+        font-weight: 500;
+        color: var(--text-primary);
+        font-variant-numeric: tabular-nums;
+    }
+
+    button[data-baseweb="tab"] {
+        font-family: 'Outfit', sans-serif !important;
+        font-weight: 600 !important;
+        font-size: 0.9rem !important;
+    }
+
+    .footer-note {
+        margin-top: 36px;
+        padding-top: 16px;
+        border-top: 1px solid var(--border-subtle);
+        display: flex;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 10px;
+        font-size: 0.76rem;
+        color: var(--text-muted);
+        font-family: 'JetBrains Mono', monospace;
+    }
 </style>
 """
 st.markdown(CSS, unsafe_allow_html=True)
 
 
-# ---------------------------------------------------------------------------
-# Load PRECOMPUTED PROFILES (no raw dataset needed)
-# ---------------------------------------------------------------------------
-@st.cache_data
-def load_profiles():
-    """Load aggregated demand profiles. No raw train.csv required."""
-    for root in [
-        Path(__file__).parent / "data",
-        Path(__file__).parent,
-        Path("data"),
-        Path("."),
-    ]:
-        if (root / "profiles_meta.json").exists():
-            meta = _json.load(open(root / "profiles_meta.json"))
-            gs = pd.read_csv(root / "profiles_slot.csv", index_col=[0, 1])["demand"]
-            gh = pd.read_csv(root / "profiles_hour.csv", index_col=[0, 1])["demand"]
-            gm = pd.read_csv(root / "profiles_geohash.csv", index_col=0)["demand"]
-            st_ = pd.read_csv(root / "profiles_stats.csv")
-            return gs, gh, gm, st_, meta
-    return None
+@st.cache_resource
+def get_predictor() -> TrafficDemandPredictor:
+    return TrafficDemandPredictor()
 
 
-profiles = load_profiles()
-if profiles is None:
-    st.markdown(
-        '<p style="color:#ff6b6b;">Profile data not found. '
-        "Place the profile CSVs in app/data/.</p>",
-        unsafe_allow_html=True,
+@st.cache_data(ttl=300)
+def cached_city_snapshot(
+    hour: int,
+    minute: int,
+    weather: str,
+    temperature: float,
+    road_override: str | None,
+) -> pd.DataFrame:
+    pred = get_predictor()
+    return pred.predict_city_snapshot(
+        hour=hour,
+        minute=minute,
+        weather=weather,
+        temperature=temperature,
+        road_override=road_override,
     )
+
+
+try:
+    predictor = get_predictor()
+except FileNotFoundError as exc:
+    st.error(str(exc))
     st.stop()
 
-gh_slot, gh_hour, gh_mean, gh_stats, meta = profiles
-all_gh = sorted(gh_mean.index.tolist())
-all_road = meta["road_types"]
-all_weather = meta["weather_types"]
-global_mean = meta["global_mean"]
+meta = predictor.metadata
+catalog = predictor.location_catalog
+all_gh = predictor.geohashes
+road_types: list[str] = meta["road_types"]
+weather_types: list[str] = meta["weather_types"]
+
+
+def _pick_representative_presets() -> dict[str, str]:
+    """Choose deterministic real geohashes spanning highway, arterial street, and residential."""
+    hwy = [
+        (g, info["demand_mean"])
+        for g, info in catalog.items()
+        if info["default_road_type"] == "Highway"
+    ]
+    street = [
+        (g, info["demand_mean"])
+        for g, info in catalog.items()
+        if info["default_road_type"] == "Street"
+    ]
+    res = [
+        (g, info["demand_mean"])
+        for g, info in catalog.items()
+        if info["default_road_type"] == "Residential"
+    ]
+    hwy.sort(key=lambda x: x[1], reverse=True)
+    street.sort(key=lambda x: x[1], reverse=True)
+    res.sort(key=lambda x: abs(x[1] - 0.08))
+    presets: dict[str, str] = {}
+    if hwy:
+        presets[f"Highway corridor ({hwy[0][0]})"] = hwy[0][0]
+    if street:
+        presets[f"Urban arterial street ({street[0][0]})"] = street[0][0]
+    if res:
+        presets[f"Residential neighborhood ({res[0][0]})"] = res[0][0]
+    presets["Custom geohash search"] = all_gh[0]
+    return presets
+
+
+PRESETS = _pick_representative_presets()
+
+
+def format_gh_option(gh: str) -> str:
+    info = catalog.get(gh)
+    if not info:
+        return gh
+    return (
+        f"{gh} · {info['default_road_type']} · "
+        f"C{info['cluster']:02d} · avg {info['demand_mean']:.3f}"
+    )
 
 
 # ---------------------------------------------------------------------------
-# Sidebar
+# Sidebar — Live Inference & What-If Scenario Controls
 # ---------------------------------------------------------------------------
 with st.sidebar:
     st.markdown(
-        '<div class="sidebar-title">Traffic Demand</div>',
+        '<div class="sb-brand"><span class="sb-dot"></span>Traffic Demand Engine</div>',
         unsafe_allow_html=True,
     )
     st.markdown(
-        '<div class="sidebar-sub">Configure location, time and context to get a '
-        "demand prediction.</div>",
+        '<div class="sb-caption">Every control executes live LightGBM + Conformal Quantile '
+        "inference and updates TreeSHAP attributions.</div>",
         unsafe_allow_html=True,
     )
-    st.markdown(
-        '<div class="sidebar-section">Location and Time</div>',
-        unsafe_allow_html=True,
-    )
-    gh = st.selectbox("Geohash", all_gh, index=0)
-    hour = st.slider("Hour", 0, 23, 8)
-    minute = st.selectbox("Minute", [0, 15, 30, 45], index=0)
 
-    st.markdown(
-        '<div class="sidebar-section">Road Context</div>',
-        unsafe_allow_html=True,
-    )
-    road = st.selectbox("Road type", all_road)
-    lanes = st.slider("Lanes", 1, 8, 3)
-    large_v = st.selectbox("Large vehicles", ["Allowed", "Not Allowed"])
-    landmarks = st.selectbox("Landmarks", ["Yes", "No"])
+    st.markdown('<div class="sb-group">Location & time slot</div>', unsafe_allow_html=True)
+    preset_choice = st.selectbox("Quick corridor preset", list(PRESETS.keys()), index=0)
+    default_gh = PRESETS[preset_choice]
+    default_idx = all_gh.index(default_gh) if default_gh in all_gh else 0
 
-    st.markdown(
-        '<div class="sidebar-section">Environment</div>',
-        unsafe_allow_html=True,
+    gh = st.selectbox(
+        "Geohash cell",
+        all_gh,
+        index=default_idx,
+        format_func=format_gh_option,
     )
-    weather = st.selectbox("Weather", all_weather)
-    temp = st.slider("Temperature", -5.0, 45.0, 25.0, 0.5)
+    loc_info = predictor.location_defaults(gh)
 
-slot = (hour * 60 + minute) // 15
-lat, lon = decode_geohash(gh)
+    col_h, col_m = st.columns(2)
+    with col_h:
+        hour = st.slider("Hour (24h)", 0, 23, 8)
+    with col_m:
+        minute = st.selectbox("15m bucket", [0, 15, 30, 45], index=2)
+
+    st.markdown('<div class="sb-group">Roadway & what-if context</div>', unsafe_allow_html=True)
+    use_custom_context = st.toggle(
+        "Override cell's default infrastructure",
+        value=False,
+        help="When off, uses this geohash's empirical road type & lane count. Toggle on to simulate roadway upgrades or closures.",
+    )
+
+    def_road_idx = (
+        road_types.index(loc_info["default_road_type"])
+        if loc_info["default_road_type"] in road_types
+        else 0
+    )
+    if use_custom_context:
+        road = st.selectbox("Road type", road_types, index=def_road_idx)
+        lanes = st.slider("Number of lanes", 1, 6, int(np.clip(loc_info["default_lanes"], 1, 6)))
+        large_v = st.selectbox(
+            "Large vehicles",
+            ["Allowed", "Not Allowed"],
+            index=0 if loc_info["default_large_vehicles"] == "Allowed" else 1,
+        )
+        landmarks = st.selectbox(
+            "Nearby landmarks",
+            ["Yes", "No"],
+            index=0 if loc_info["default_landmarks"] == "Yes" else 1,
+        )
+    else:
+        road = str(loc_info["default_road_type"])
+        lanes = int(loc_info["default_lanes"])
+        large_v = str(loc_info["default_large_vehicles"])
+        landmarks = str(loc_info["default_landmarks"])
+        st.caption(
+            f"Cell default: **{road}** · **{lanes} lanes** · "
+            f"Trucks **{large_v.lower()}** · Landmarks **{landmarks.lower()}**"
+        )
+
+    st.markdown('<div class="sb-group">Weather & environment</div>', unsafe_allow_html=True)
+    def_weather_idx = (
+        weather_types.index(loc_info["default_weather"])
+        if loc_info["default_weather"] in weather_types
+        else weather_types.index("Sunny")
+    )
+    weather = st.selectbox("Weather condition", weather_types, index=def_weather_idx)
+    temp = st.slider(
+        "Ambient temperature (°C)",
+        -5.0,
+        45.0,
+        float(loc_info["default_temperature"]),
+        0.5,
+    )
 
 
 # ---------------------------------------------------------------------------
-# Prediction (profile lookup)
+# Execute Live Point + CQR Interval + TreeSHAP Inference
 # ---------------------------------------------------------------------------
-if (gh, slot) in gh_slot.index:
-    pred = gh_slot[(gh, slot)]
-    source = "geohash x slot"
-elif (gh, hour) in gh_hour.index:
-    pred = gh_hour[(gh, hour)]
-    source = "geohash x hour"
-elif gh in gh_mean.index:
-    pred = gh_mean[gh]
-    source = "geohash mean"
-else:
-    pred = global_mean
-    source = "global mean"
+live = predictor.predict_one(
+    geohash=gh,
+    hour=hour,
+    minute=minute,
+    road_type=road,
+    lanes=lanes,
+    large_vehicles=large_v,
+    landmarks=landmarks,
+    weather=weather,
+    temperature=temp,
+    explain=True,
+    top_k_shap=8,
+)
 
-pred = float(np.clip(pred, 0, 1))
+# Compute baseline prediction under cell's empirical default context for What-If delta
+baseline_live = predictor.predict_one(
+    geohash=gh,
+    hour=hour,
+    minute=minute,
+    road_type=str(loc_info["default_road_type"]),
+    lanes=int(loc_info["default_lanes"]),
+    large_vehicles=str(loc_info["default_large_vehicles"]),
+    landmarks=str(loc_info["default_landmarks"]),
+    weather=str(loc_info["default_weather"]),
+    temperature=float(loc_info["default_temperature"]),
+    explain=False,
+)
 
+pred_val = live["predicted_demand"]
+lo_80 = live["lower_80"]
+hi_80 = live["upper_80"]
+tier = live["intensity"]
+delta_vs_base = pred_val - baseline_live["predicted_demand"]
+is_whatif_modified = abs(delta_vs_base) > 1e-5
 
 # ---------------------------------------------------------------------------
-# Hero
+# Header & 4-Card Telemetry Strip
 # ---------------------------------------------------------------------------
 st.markdown(
-    '<div class="hero-title">Traffic Demand<br>Prediction</div>',
-    unsafe_allow_html=True,
-)
-st.markdown(
-    '<div class="hero-sub">Real-time demand forecasting across a 15-minute geohash '
-    "grid, powered by a stacked ensemble of five gradient-boosted models with "
-    "spatio-temporal feature engineering.</div>",
-    unsafe_allow_html=True,
-)
-st.markdown(
-    """<div class="tag-row">
-    <span class="tag-coral">spatio-temporal</span>
-    <span class="tag-blue">gradient boosting</span>
-    <span class="tag-mint">geohash grid</span>
-    <span class="tag-amber">15-min intervals</span>
-</div>""",
+    f"""
+    <div class="top-header">
+        <div>
+            <div class="eyebrow">SPATIO-TEMPORAL FORECASTING · 15-MINUTE GEOHASH GRID</div>
+            <h1 class="page-title">Urban traffic demand console</h1>
+            <p class="page-lead">
+                Live gradient-boosted inference across {meta["n_geohashes"]:,} road-network cells
+                with Conformalized Quantile Regression (80% CQR) intervals and exact TreeSHAP explanations.
+            </p>
+        </div>
+        <div class="telemetry-badge">
+            engine <strong>LightGBM v{meta["model_version"]}</strong> ·
+            features <strong>{meta["n_features"]}</strong> ·
+            latency <strong>{live["latency_ms"]:.1f} ms</strong>
+        </div>
+    </div>
+    """,
     unsafe_allow_html=True,
 )
 
-# ---------------------------------------------------------------------------
-# Metric cards
-# ---------------------------------------------------------------------------
-if pred < 0.05:
-    intensity = "low"
-elif pred < 0.15:
-    intensity = "moderate"
-elif pred < 0.4:
-    intensity = "high"
-else:
-    intensity = "very high"
+delta_str = (
+    f"{delta_vs_base:+.4f} vs cell default"
+    if is_whatif_modified
+    else f"hist cell mean: {loc_info['demand_mean']:.4f}"
+)
+cqr_picp = meta["conformal"]["calibrated_picp"] * 100.0
 
 st.markdown(
     f"""
-<div class="metric-grid">
-    <div class="m-card m-coral">
-        <div class="m-label">Predicted Demand</div>
-        <div class="m-val-coral">{pred:.4f}</div>
-        <div class="m-sub">intensity: {intensity}</div>
+    <div class="kpi-strip">
+        <div class="kpi-card kpi-card-primary">
+            <div class="kpi-label">Predicted normalized demand</div>
+            <div class="kpi-value kpi-value-accent">{pred_val:.4f}</div>
+            <div class="kpi-meta">
+                <span class="tier-tag tier-{tier}">{tier} congestion</span> · {delta_str}
+            </div>
+        </div>
+        <div class="kpi-card">
+            <div class="kpi-label">80% conformal interval (CQR)</div>
+            <div class="kpi-value">[{lo_80:.3f}, {hi_80:.3f}]</div>
+            <div class="kpi-meta">width ±{(hi_80 - lo_80) / 2:.3f} · holdout coverage {cqr_picp:.1f}%</div>
+        </div>
+        <div class="kpi-card">
+            <div class="kpi-label">Spatial cell &amp; cluster</div>
+            <div class="kpi-value">{gh}</div>
+            <div class="kpi-meta">{live["lat"]:.4f}, {live["lon"]:.4f} · cluster C{loc_info["cluster"]:02d}</div>
+        </div>
+        <div class="kpi-card">
+            <div class="kpi-label">Active scenario context</div>
+            <div class="kpi-value">{hour:02d}:{minute:02d}</div>
+            <div class="kpi-meta">{road} ({lanes}L) · {weather}, {temp:.1f}°C</div>
+        </div>
     </div>
-    <div class="m-card m-blue">
-        <div class="m-label">Coordinates</div>
-        <div class="m-val-blue">{lat:.4f}, {lon:.4f}</div>
-        <div class="m-sub">decoded from {gh}</div>
-    </div>
-    <div class="m-card m-mint">
-        <div class="m-label">Resolution</div>
-        <div class="m-val-mint">{source}</div>
-        <div class="m-sub">profile lookup level</div>
-    </div>
-</div>
-""",
-    unsafe_allow_html=True,
-)
-st.markdown('<div class="aurora-div"></div>', unsafe_allow_html=True)
-
-
-# ---------------------------------------------------------------------------
-# Demand profile chart
-# ---------------------------------------------------------------------------
-st.markdown(
-    f'<div class="sh sh-coral"><span class="sh-dot"></span>Demand Profile '
-    f"- {gh}</div>",
+    """,
     unsafe_allow_html=True,
 )
 
-profile_data = (
-    gh_hour.loc[gh_hour.index.get_level_values(0) == gh]
-    if gh in gh_mean.index
-    else pd.Series(dtype=float)
-)
-profile = profile_data.droplevel(0) if len(profile_data) > 0 else pd.Series(dtype=float)
 
-if len(profile) > 0:
-    chart_data = (
-        pd.DataFrame({"hour": range(24)})
-        .merge(
-            profile.reset_index().rename(
-                columns={"hour": "hour", "demand": "avg_demand"}
-            ),
-            on="hour",
-            how="left",
+# ---------------------------------------------------------------------------
+# Main Analytical Views
+# ---------------------------------------------------------------------------
+tab_forecast, tab_city, tab_diag = st.tabs(
+    [
+        "Cell Forecaster & What-If Simulator",
+        "City-Wide 3D Demand Grid",
+        "Validation, Spatial & Drift Diagnostics",
+    ]
+)
+
+# ===========================================================================
+# TAB 1: 96-Slot Forecast Curve + Live Local TreeSHAP Waterfall/Bar
+# ===========================================================================
+with tab_forecast:
+    col_curve, col_shap = st.columns([7, 5], gap="medium")
+
+    curve_df = predictor.predict_24h_curve(
+        geohash=gh,
+        road_type=road,
+        lanes=lanes,
+        large_vehicles=large_v,
+        landmarks=landmarks,
+        weather=weather,
+        temperature=temp,
+    )
+
+    with col_curve:
+        with st.container(border=True):
+            st.markdown(
+                f'<div class="panel-heading">24-hour demand trajectory ({gh}, 96 × 15-min slots)</div>'
+                '<div class="panel-sub">Shaded band shows the finite-sample calibrated 80% CQR interval; '
+                "dotted curves show the denoised Day-48 reference profile and k-NN neighbour spillover.</div>",
+                unsafe_allow_html=True,
+            )
+
+            fig = go.Figure()
+
+            # 80% CQR uncertainty ribbon
+            fig.add_trace(
+                go.Scatter(
+                    x=curve_df["time_label"],
+                    y=curve_df["upper_80"],
+                    mode="lines",
+                    line=dict(width=0),
+                    showlegend=False,
+                    hoverinfo="skip",
+                )
+            )
+            fig.add_trace(
+                go.Scatter(
+                    x=curve_df["time_label"],
+                    y=curve_df["lower_80"],
+                    mode="lines",
+                    line=dict(width=0),
+                    fill="tonexty",
+                    fillcolor="rgba(20, 184, 166, 0.16)",
+                    name="80% CQR interval",
+                    hovertemplate="80% lower: %{y:.4f}<extra></extra>",
+                )
+            )
+
+            # Optional baseline overlay when What-If scenario differs from location defaults
+            if is_whatif_modified:
+                base_curve = predictor.predict_24h_curve(
+                    geohash=gh,
+                    road_type=str(loc_info["default_road_type"]),
+                    lanes=int(loc_info["default_lanes"]),
+                    large_vehicles=str(loc_info["default_large_vehicles"]),
+                    landmarks=str(loc_info["default_landmarks"]),
+                    weather=str(loc_info["default_weather"]),
+                    temperature=float(loc_info["default_temperature"]),
+                )
+                fig.add_trace(
+                    go.Scatter(
+                        x=base_curve["time_label"],
+                        y=base_curve["predicted"],
+                        mode="lines",
+                        line=dict(color="#94a3b8", width=1.8, dash="dash"),
+                        name=f"Cell default ({loc_info['default_road_type']})",
+                        hovertemplate="Default context: %{y:.4f}<extra></extra>",
+                    )
+                )
+
+            # Spatial neighbour spillover reference
+            fig.add_trace(
+                go.Scatter(
+                    x=curve_df["time_label"],
+                    y=curve_df["spatial_spillover"],
+                    mode="lines",
+                    line=dict(color="#64748b", width=1.3, dash="dot"),
+                    name="k-NN neighbour spillover",
+                    hovertemplate="Neighbour mean: %{y:.4f}<extra></extra>",
+                )
+            )
+
+            # Live ML prediction curve
+            fig.add_trace(
+                go.Scatter(
+                    x=curve_df["time_label"],
+                    y=curve_df["predicted"],
+                    mode="lines",
+                    line=dict(color="#2dd4bf", width=2.6),
+                    name="Live ML forecast",
+                    hovertemplate="<b>%{x}</b> · Forecast: %{y:.4f}<extra></extra>",
+                )
+            )
+
+            # Selected timestamp marker
+            selected_lbl = f"{hour:02d}:{minute:02d}"
+            fig.add_trace(
+                go.Scatter(
+                    x=[selected_lbl],
+                    y=[pred_val],
+                    mode="markers",
+                    marker=dict(
+                        size=11,
+                        color="#f8fafc",
+                        line=dict(color="#14b8a6", width=3),
+                    ),
+                    name=f"Selected ({selected_lbl})",
+                    hovertemplate=f"<b>{selected_lbl}</b>: {pred_val:.4f} [{lo_80:.3f}, {hi_80:.3f}]<extra></extra>",
+                )
+            )
+
+            fig.update_layout(
+                height=395,
+                margin=dict(l=8, r=8, t=10, b=8),
+                paper_bgcolor="rgba(0,0,0,0)",
+                plot_bgcolor="rgba(0,0,0,0)",
+                font=dict(family="Outfit, sans-serif", color="#94a3b8", size=12),
+                hovermode="x unified",
+                legend=dict(
+                    orientation="h",
+                    yanchor="bottom",
+                    y=1.02,
+                    xanchor="left",
+                    x=0,
+                    font=dict(size=11),
+                ),
+                xaxis=dict(
+                    tickmode="array",
+                    tickvals=[f"{h:02d}:00" for h in range(0, 24, 2)],
+                    gridcolor="rgba(148,163,184,0.07)",
+                    zeroline=False,
+                ),
+                yaxis=dict(
+                    title="Normalized demand",
+                    gridcolor="rgba(148,163,184,0.08)",
+                    zeroline=False,
+                    rangemode="tozero",
+                ),
+            )
+            st.plotly_chart(fig, width="stretch")
+
+        # Peak & trough summary row below chart
+        peak_row = curve_df.loc[curve_df["predicted"].idxmax()]
+        low_row = curve_df.loc[curve_df["predicted"].idxmin()]
+        c1, c2, c3 = st.columns(3)
+        c1.metric(
+            "24h Forecast Peak",
+            f"{peak_row['predicted']:.4f}",
+            f"at {peak_row['time_label']}",
         )
-        .fillna(0)
-    )
-    st.markdown('<div class="glass">', unsafe_allow_html=True)
-    st.bar_chart(
-        chart_data.set_index("hour")["avg_demand"],
-        use_container_width=True,
-        color="#38bdf8",
-    )
-    st.markdown("</div>", unsafe_allow_html=True)
-    st.markdown(
-        f'<p style="color:#3d4560;font-size:0.78rem;text-align:center;">'
-        f"Hourly average demand. Selected: {hour:02d}:{minute:02d}</p>",
-        unsafe_allow_html=True,
-    )
+        c2.metric(
+            "24h Forecast Trough",
+            f"{low_row['predicted']:.4f}",
+            f"at {low_row['time_label']}",
+        )
+        c3.metric(
+            "24h Mean Demand",
+            f"{curve_df['predicted'].mean():.4f}",
+            f"{curve_df['predicted'].mean() - loc_info['demand_mean']:+.4f} vs hist",
+        )
 
-st.markdown('<div class="aurora-div"></div>', unsafe_allow_html=True)
+    with col_shap:
+        with st.container(border=True):
+            st.markdown(
+                f'<div class="panel-heading">Local TreeSHAP drivers at {hour:02d}:{minute:02d}</div>'
+                f'<div class="panel-sub">Exact additive feature attributions shifting this prediction from '
+                f"city base ({live['base_demand']:.3f}) to {pred_val:.4f}.</div>",
+                unsafe_allow_html=True,
+            )
+
+            drivers = list(reversed(live["top_drivers"]))
+            labels = [d["label"] for d in drivers]
+            impacts = [d["impact"] for d in drivers]
+            raw_vals = [d["value"] for d in drivers]
+            bar_colors = ["#2dd4bf" if v >= 0 else "#f59e0b" for v in impacts]
+
+            shap_fig = go.Figure(
+                go.Bar(
+                    x=impacts,
+                    y=labels,
+                    orientation="h",
+                    marker_color=bar_colors,
+                    customdata=raw_vals,
+                    hovertemplate="<b>%{y}</b><br>SHAP impact: %{x:+.4f}<br>Feature value: %{customdata:.4f}<extra></extra>",
+                )
+            )
+            shap_fig.update_layout(
+                height=280,
+                margin=dict(l=4, r=12, t=4, b=4),
+                paper_bgcolor="rgba(0,0,0,0)",
+                plot_bgcolor="rgba(0,0,0,0)",
+                font=dict(family="Outfit, sans-serif", color="#cbd5e1", size=11.5),
+                xaxis=dict(
+                    title="Demand contribution (SHAP)",
+                    gridcolor="rgba(148,163,184,0.08)",
+                    zeroline=True,
+                    zerolinecolor="rgba(148,163,184,0.35)",
+                ),
+                yaxis=dict(automargin=True),
+            )
+            st.plotly_chart(shap_fig, width="stretch")
+
+        with st.container(border=True):
+            st.markdown(
+                '<div class="panel-heading">Historical cell statistics</div>',
+                unsafe_allow_html=True,
+            )
+            st.markdown(
+                f"""
+                <table class="kv-table">
+                    <tr><td>Historical observations</td><td>{loc_info["count"]:,}</td></tr>
+                    <tr><td>Observed demand range</td><td>{loc_info["demand_min"]:.4f} – {loc_info["demand_max"]:.4f}</td></tr>
+                    <tr><td>Historical mean ± std</td><td>{loc_info["demand_mean"]:.4f} ± {loc_info.get("demand_std", 0.0):.4f}</td></tr>
+                    <tr><td>Distinct 15m timestamps</td><td>{loc_info["n_timestamps"]} / 96</td></tr>
+                    <tr><td>Default road / lanes</td><td>{loc_info["default_road_type"]} ({loc_info["default_lanes"]}L)</td></tr>
+                </table>
+                """,
+                unsafe_allow_html=True,
+            )
 
 
-# ---------------------------------------------------------------------------
-# Map
-# ---------------------------------------------------------------------------
+# ===========================================================================
+# TAB 2: City-Wide 3D Geospatial Demand Grid (1,249 Geohashes Scored Live)
+# ===========================================================================
+with tab_city:
+    ctrl_col1, ctrl_col2 = st.columns([3, 2])
+    with ctrl_col1:
+        st.caption(
+            f"Scoring all **{meta['n_geohashes']:,} geohashes** simultaneously at "
+            f"**{hour:02d}:{minute:02d}** under **{weather} ({temp:.1f}°C)**."
+        )
+    with ctrl_col2:
+        city_road_mode = st.selectbox(
+            "City roadway simulation filter",
+            [
+                "Actual per-cell infrastructure",
+                "Simulate all cells as Highway",
+                "Simulate all cells as Residential",
+            ],
+            index=0,
+            label_visibility="collapsed",
+        )
+
+    override_arg = (
+        "Highway"
+        if "Highway" in city_road_mode
+        else "Residential"
+        if "Residential" in city_road_mode
+        else None
+    )
+    snap_df = cached_city_snapshot(hour, minute, weather, temp, override_arg).copy()
+
+    # Color scale mapped cleanly from teal (low) -> amber (moderate) -> coral/crimson (high/severe)
+    p_norm = np.clip(snap_df["predicted"].to_numpy() / 0.55, 0.0, 1.0)
+    snap_df["r"] = (20 + 225 * np.power(p_norm, 0.75)).astype(int)
+    snap_df["g"] = (184 - 110 * p_norm).astype(int)
+    snap_df["b"] = (166 - 125 * p_norm).astype(int)
+    snap_df["elevation"] = (snap_df["predicted"] * 4500.0 + 60.0).round(1)
+    snap_df["pred_fmt"] = snap_df["predicted"].map(lambda v: f"{v:.4f}")
+    snap_df["ci_fmt"] = [
+        f"[{lo:.3f}, {hi:.3f}]" for lo, hi in zip(snap_df["lower_80"], snap_df["upper_80"])
+    ]
+
+    selected_cell_df = snap_df[snap_df["geohash"] == gh]
+
+    map_col, rank_col = st.columns([7, 5], gap="medium")
+    with map_col:
+        with st.container(border=True):
+            st.markdown(
+                f'<div class="panel-heading">3D urban demand surface ({hour:02d}:{minute:02d})</div>'
+                '<div class="panel-sub">Column height and color encode live predicted demand across all '
+                f"1,249 cells; bright ring marks selected cell {gh}.</div>",
+                unsafe_allow_html=True,
+            )
+
+            col_layer = pdk.Layer(
+                "ColumnLayer",
+                data=snap_df,
+                get_position=["lon", "lat"],
+                get_elevation="elevation",
+                elevation_scale=1,
+                radius=210,
+                get_fill_color=["r", "g", "b", 205],
+                pickable=True,
+                auto_highlight=True,
+            )
+            ring_layer = pdk.Layer(
+                "ScatterplotLayer",
+                data=selected_cell_df,
+                get_position=["lon", "lat"],
+                get_radius=650,
+                stroked=True,
+                filled=False,
+                get_line_color=[248, 250, 252, 255],
+                line_width_min_pixels=3,
+                pickable=False,
+            )
+
+            view_state = pdk.ViewState(
+                latitude=float(snap_df["lat"].median()),
+                longitude=float(snap_df["lon"].median()),
+                zoom=10.6,
+                pitch=44,
+                bearing=-14,
+            )
+            deck = pdk.Deck(
+                layers=[col_layer, ring_layer],
+                initial_view_state=view_state,
+                map_style="https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json",
+                tooltip={
+                    "html": (
+                        "<b>Cell {geohash}</b> (Cluster C{cluster})<br/>"
+                        "Forecast: <b>{pred_fmt}</b> · 80% CQR: {ci_fmt}<br/>"
+                        "Road: {RoadType} ({NumberofLanes} lanes)"
+                    ),
+                    "style": {
+                        "backgroundColor": "#111722",
+                        "color": "#e5e7eb",
+                        "fontFamily": "JetBrains Mono, monospace",
+                        "fontSize": "12px",
+                        "border": "1px solid rgba(45,212,191,0.35)",
+                    },
+                },
+            )
+            st.pydeck_chart(deck, width="stretch", height=440)
+
+    with rank_col:
+        with st.container(border=True):
+            st.markdown(
+                f'<div class="panel-heading">Network congestion summary ({hour:02d}:{minute:02d})</div>'
+                '<div class="panel-sub">City-wide demand distribution and top bottleneck cells at this slot.</div>',
+                unsafe_allow_html=True,
+            )
+            s1, s2, s3 = st.columns(3)
+            s1.metric("City Mean", f"{snap_df['predicted'].mean():.4f}")
+            s2.metric("95th Percentile", f"{np.quantile(snap_df['predicted'], 0.95):.4f}")
+            s3.metric(
+                "High/Severe Cells",
+                f"{int((snap_df['predicted'] >= 0.15).sum()):,}",
+            )
+
+            top_hotspots = (
+                snap_df.sort_values("predicted", ascending=False)
+                .head(10)[["geohash", "RoadType", "NumberofLanes", "predicted", "ci_fmt"]]
+                .rename(
+                    columns={
+                        "geohash": "Geohash",
+                        "RoadType": "Road",
+                        "NumberofLanes": "Lanes",
+                        "predicted": "Forecast",
+                        "ci_fmt": "80% CQR",
+                    }
+                )
+            )
+            st.dataframe(
+                top_hotspots.style.format({"Forecast": "{:.4f}"}),
+                width="stretch",
+                hide_index=True,
+                height=315,
+            )
+
+
+# ===========================================================================
+# TAB 3: Validation, Spatial Autocorrelation (Moran's I), & MLOps Drift
+# ===========================================================================
+with tab_diag:
+    val_info = meta["validation"]
+    cqr_info = meta["conformal"]
+    spatial_info = meta["spatial_autocorrelation"]
+    drift_info = meta["drift_report"]
+
+    d_col1, d_col2 = st.columns([6, 6], gap="medium")
+
+    with d_col1:
+        with st.container(border=True):
+            st.markdown(
+                '<div class="panel-heading">Validation integrity &amp; stacked ensemble weights</div>'
+                '<div class="panel-sub">Random CV overstates time-series generalization; model selection uses '
+                "temporal forward-holdout (Day 48 → Day 49).</div>",
+                unsafe_allow_html=True,
+            )
+            bench_models = pd.DataFrame(val_info["stacked_ensemble_benchmark"]["models"])
+            ens_fig = go.Figure()
+            ens_fig.add_trace(
+                go.Bar(
+                    x=bench_models["name"],
+                    y=bench_models["oof_r2"],
+                    marker_color=[
+                        "#2dd4bf" if n == "5-Model Ridge Stack" else "#334155"
+                        for n in bench_models["name"]
+                    ],
+                    text=[f"{v:.4f}" for v in bench_models["oof_r2"]],
+                    textposition="outside",
+                    name="5-Fold OOF R²",
+                )
+            )
+            ens_fig.update_layout(
+                height=265,
+                margin=dict(l=8, r=8, t=18, b=8),
+                paper_bgcolor="rgba(0,0,0,0)",
+                plot_bgcolor="rgba(0,0,0,0)",
+                font=dict(family="Outfit, sans-serif", color="#94a3b8", size=11.5),
+                yaxis=dict(
+                    range=[0.955, 0.976], title="OOF R²", gridcolor="rgba(148,163,184,0.08)"
+                ),
+                xaxis=dict(title=None),
+                showlegend=False,
+            )
+            st.plotly_chart(ens_fig, width="stretch")
+
+            st.markdown(
+                f"""
+                <table class="kv-table">
+                    <tr><td>Temporal forward-holdout R² (Day 48 → Day 49)</td><td>{val_info["temporal_forward_holdout"]["r2"]:.4f} (MAE {val_info["temporal_forward_holdout"]["mae"]:.4f})</td></tr>
+                    <tr><td>5-fold leak-free OOF R² (production LightGBM)</td><td>{val_info["oof_5fold"]["r2"]:.4f} (MAE {val_info["oof_5fold"]["mae"]:.4f})</td></tr>
+                    <tr><td>5-model Ridge stacked ensemble (competition test)</td><td>{val_info["stacked_ensemble_benchmark"]["leaderboard_accuracy"]:.2f} / 100</td></tr>
+                </table>
+                """,
+                unsafe_allow_html=True,
+            )
+
+        with st.container(border=True):
+            st.markdown(
+                '<div class="panel-heading">Spatial autocorrelation &amp; conformal calibration</div>'
+                '<div class="panel-sub">Moran\'s I tests whether prediction residuals cluster geographically; '
+                "CQR calibrates quantile bounds on held-out future slots.</div>",
+                unsafe_allow_html=True,
+            )
+            m_naive = spatial_info["temporal_baseline_morans_i"]
+            m_gbdt = spatial_info["spatiotemporal_gbdt_morans_i"]
+            st.markdown(
+                f"""
+                <table class="kv-table">
+                    <tr><td>Temporal-only baseline Moran's I (k=6 graph)</td><td>{m_naive["morans_i"]:.4f} (z={m_naive["z_score"]:.1f}, p={m_naive["p_value"]:.3f})</td></tr>
+                    <tr><td>Spatio-temporal GBDT Moran's I</td><td>{m_gbdt["morans_i"]:.4f} (-{spatial_info["reduction_pct"]:.1f}% clustering)</td></tr>
+                    <tr><td>Uncalibrated quantile coverage (q10–q90)</td><td>{cqr_info["uncalibrated_picp"] * 100:.1f}% (width {cqr_info["uncalibrated_mpiw"]:.4f})</td></tr>
+                    <tr><td>CQR calibrated coverage (target 80.0%)</td><td>{cqr_info["calibrated_picp"] * 100:.1f}% (offset +{cqr_info["offset"]:.4f})</td></tr>
+                </table>
+                """,
+                unsafe_allow_html=True,
+            )
+
+    with d_col2:
+        with st.container(border=True):
+            st.markdown(
+                '<div class="panel-heading">Global TreeSHAP feature importance (top 12)</div>'
+                '<div class="panel-sub">Mean |SHAP| contribution in log1p demand space across 3,000 stratified samples.</div>',
+                unsafe_allow_html=True,
+            )
+            g_shap = list(reversed(meta["global_shap_top20"][:12]))
+            g_fig = go.Figure(
+                go.Bar(
+                    x=[x["mean_abs_shap_log"] for x in g_shap],
+                    y=[x["label"] for x in g_shap],
+                    orientation="h",
+                    marker_color="#14b8a6",
+                    hovertemplate="<b>%{y}</b>: %{x:.4f}<extra></extra>",
+                )
+            )
+            g_fig.update_layout(
+                height=310,
+                margin=dict(l=4, r=12, t=6, b=6),
+                paper_bgcolor="rgba(0,0,0,0)",
+                plot_bgcolor="rgba(0,0,0,0)",
+                font=dict(family="Outfit, sans-serif", color="#cbd5e1", size=11.5),
+                xaxis=dict(title="Mean |SHAP| (log1p scale)", gridcolor="rgba(148,163,184,0.08)"),
+                yaxis=dict(automargin=True),
+            )
+            st.plotly_chart(g_fig, width="stretch")
+
+        with st.container(border=True):
+            st.markdown(
+                '<div class="panel-heading">Temporal regime-shift &amp; drift monitor (Day 48 → Day 49)</div>'
+                f'<div class="panel-sub">Matched night window ({drift_info["matched_window"]}) distribution '
+                "comparison justifying the day-level Bayesian calibration factor.</div>",
+                unsafe_allow_html=True,
+            )
+            st.markdown(
+                f"""
+                <table class="kv-table">
+                    <tr><td>Day 48 vs Day 49 night mean demand</td><td>{drift_info["ref_mean_demand"]:.4f} → {drift_info["cur_mean_demand"]:.4f} ({drift_info["demand_surge_ratio"]:.2f}×)</td></tr>
+                    <tr><td>Demand Population Stability Index (PSI)</td><td>{drift_info["demand_psi"]:.4f} ({drift_info["demand_drift_status"]})</td></tr>
+                    <tr><td>Two-sample Kolmogorov-Smirnov D (p-value)</td><td>{drift_info["ks_statistic"]:.4f} (p={drift_info["ks_pvalue"]:.2e})</td></tr>
+                    <tr><td>Ambient temperature PSI</td><td>{drift_info["temperature_psi"]:.4f} ({drift_info["temperature_drift_status"]})</td></tr>
+                </table>
+                """,
+                unsafe_allow_html=True,
+            )
+
 st.markdown(
-    '<div class="sh sh-blue"><span class="sh-dot"></span>Location</div>',
-    unsafe_allow_html=True,
-)
-st.markdown('<div class="glass">', unsafe_allow_html=True)
-st.map(pd.DataFrame({"lat": [lat], "lon": [lon]}), zoom=11)
-st.markdown("</div>", unsafe_allow_html=True)
-st.markdown('<div class="aurora-div"></div>', unsafe_allow_html=True)
-
-
-# ---------------------------------------------------------------------------
-# Stats
-# ---------------------------------------------------------------------------
-stats_row = gh_stats[gh_stats["geohash"] == gh]
-if len(stats_row) > 0:
-    sr = stats_row.iloc[0]
-    st.markdown(
-        '<div class="sh sh-amber"><span class="sh-dot"></span>Location Statistics</div>',
-        unsafe_allow_html=True,
-    )
-    st.markdown(
-        f"""<div class="glass">
-        <div class="s-row"><span class="s-lbl">Training rows</span>
-            <span class="s-val s-val-amber">{int(sr["count"]):,}</span></div>
-        <div class="s-row"><span class="s-lbl">Demand range</span>
-            <span class="s-val s-val-coral">{sr["demand_min"]:.4f} — {sr["demand_max"]:.4f}</span></div>
-        <div class="s-row"><span class="s-lbl">Mean demand</span>
-            <span class="s-val s-val-blue">{sr["demand_mean"]:.4f}</span></div>
-        <div class="s-row"><span class="s-lbl">Unique timestamps</span>
-            <span class="s-val s-val-mint">{int(sr["n_timestamps"])}</span></div>
-        <div class="s-row"><span class="s-lbl">Road types</span>
-            <span class="s-val s-val-lav">{int(sr["n_road"])}</span></div>
-        <div class="s-row"><span class="s-lbl">Weather conditions</span>
-            <span class="s-val s-val-rose">{int(sr["n_weather"])}</span></div>
-    </div>""",
-        unsafe_allow_html=True,
-    )
-
-st.markdown('<div class="aurora-div"></div>', unsafe_allow_html=True)
-
-
-# ---------------------------------------------------------------------------
-# Context card
-# ---------------------------------------------------------------------------
-st.markdown(
-    '<div class="sh sh-mint"><span class="sh-dot"></span>Current Input Context</div>',
-    unsafe_allow_html=True,
-)
-st.markdown(
-    f"""<div class="glass">
-    <div class="s-row"><span class="s-lbl">Road type</span>
-        <span class="s-val s-val-lav">{road}</span></div>
-    <div class="s-row"><span class="s-lbl">Lanes</span>
-        <span class="s-val s-val-blue">{lanes}</span></div>
-    <div class="s-row"><span class="s-lbl">Weather</span>
-        <span class="s-val s-val-amber">{weather}</span></div>
-    <div class="s-row"><span class="s-lbl">Temperature</span>
-        <span class="s-val s-val-coral">{temp:.1f} C</span></div>
-    <div class="s-row"><span class="s-lbl">Large vehicles</span>
-        <span class="s-val s-val-mint">{large_v}</span></div>
-    <div class="s-row"><span class="s-lbl">Landmarks</span>
-        <span class="s-val s-val-rose">{landmarks}</span></div>
-</div>""",
-    unsafe_allow_html=True,
-)
-
-# ---------------------------------------------------------------------------
-# Footer
-# ---------------------------------------------------------------------------
-st.markdown(
-    '<div class="app-foot">Built with <span>Traffic Demand Prediction</span>'
-    " / Stacked Ensemble / Streamlit</div>",
+    f"""
+    <div class="footer-note">
+        <span>Traffic Demand Prediction v{meta["model_version"]} · Spatio-Temporal GBDT + Conformal CQR + TreeSHAP</span>
+        <span>Privacy-safe serving: fitted encoders &amp; compressed trees only (zero raw competition rows exposed)</span>
+    </div>
+    """,
     unsafe_allow_html=True,
 )

@@ -25,7 +25,7 @@ boosting = [
     "catboost>=1.2",
 ]
 app = [
-    "streamlit>=1.32",
+    "streamlit>=1.45",
     "plotly>=5.18",
     "pydeck>=0.8",
 ]
