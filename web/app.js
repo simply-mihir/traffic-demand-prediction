@@ -614,7 +614,6 @@
     try {
       const [cfg, meta] = await Promise.all([api("/config"), api("/diagnostics")]);
       for (const id of ["link-streamlit", "link-streamlit-2"]) $(id).href = cfg.streamlit_url;
-      if (configured) $("link-docs").href = `${configured}/docs`;
       state.diag = meta;
       renderReliability(meta);
 
