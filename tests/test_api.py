@@ -98,7 +98,7 @@ def test_city_snapshot_rejects_bad_weather() -> None:
     assert client.get("/city/snapshot", params={"weather": "Hail"}).status_code == 422
 
 
-def test_config_and_console_are_served(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+def test_config_and_console_are_served(monkeypatch) -> None:
     monkeypatch.setenv("STREAMLIT_URL", "https://example.test/dash")
     assert client.get("/config").json() == {"streamlit_url": "https://example.test/dash"}
     page = client.get("/console/")
