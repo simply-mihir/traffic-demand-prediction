@@ -1,0 +1,17 @@
+# Render Blueprint: hosts the FastAPI service and the Corridor web console.
+# The Docker build runs from the repo root using deploy/render/Dockerfile.
+services:
+  - type: web
+    name: traffic-demand-api
+    runtime: docker
+    dockerfilePath: ./deploy/render/Dockerfile
+    dockerContext: .
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: PORT
+        value: "7860"
+      - key: STREAMLIT_URL
+        value: https://traffic-demand-prediction-simply-mihir.streamlit.app/
+      - key: CORS_ORIGINS
+        value: https://simply-mihir.github.io
