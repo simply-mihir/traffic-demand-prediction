@@ -23,8 +23,22 @@ if str(_ROOT) not in sys.path:
 from src.inference import TrafficDemandPredictor  # noqa: E402
 
 REPO_URL = "https://github.com/simply-mihir/traffic-demand-prediction"
-# The sibling web console is served by the FastAPI service (make api, then /console/).
-WEB_CONSOLE_URL = os.environ.get("WEB_CONSOLE_URL", "http://localhost:8000/console/")
+PAGES_CONSOLE_URL = "https://simply-mihir.github.io/traffic-demand-prediction/"
+LOCAL_CONSOLE_URL = "http://localhost:8000/console/"
+
+
+def _default_console_url() -> str:
+    """Link to the local console when this app runs locally, otherwise to the public Pages site."""
+    try:
+        host = str(st.context.headers.get("host", ""))
+    except Exception:  # headers are unavailable outside a browser session (for example in tests)
+        host = ""
+    local = host.startswith(("localhost", "127.0.0.1", "0.0.0.0", "[::1]"))
+    return LOCAL_CONSOLE_URL if local else PAGES_CONSOLE_URL
+
+
+# Override with WEB_CONSOLE_URL when the console lives somewhere else.
+WEB_CONSOLE_URL = os.environ.get("WEB_CONSOLE_URL") or _default_console_url()
 
 st.set_page_config(
     page_title="Urban Traffic Demand Telemetry",
@@ -314,15 +328,15 @@ CSS = """
         gap: 6px;
         padding: 7px 14px;
         border-radius: 8px;
-        border: 1px solid var(--border-subtle);
-        background: var(--bg-panel);
-        color: var(--text-primary) !important;
+        border: 1px solid var(--border-accent);
+        background: rgba(20, 184, 166, 0.08);
+        color: var(--accent-bright) !important;
         font-size: 0.8rem;
         font-weight: 600;
         text-decoration: none;
-        transition: border-color 0.2s ease;
+        transition: background 0.2s ease;
     }
-    .repo-link:hover { border-color: var(--border-accent); }
+    .repo-link:hover { background: rgba(20, 184, 166, 0.16); }
     .console-link {
         display: inline-flex;
         align-items: center;
@@ -649,7 +663,7 @@ tab_forecast, tab_city, tab_diag = st.tabs(
     [
         "Cell Forecaster & What-If Simulator",
         "City-Wide 3D Demand Grid",
-        "Validation, Spatial & Drift Diagnostics",
+        "Model Reliability",
     ]
 )
 
@@ -988,7 +1002,7 @@ with tab_city:
 
 
 # ===========================================================================
-# TAB 3: Validation, Spatial Autocorrelation (Moran's I), & MLOps Drift
+# TAB 3: Model reliability (validation, calibration, spatial residuals, drift)
 # ===========================================================================
 with tab_diag:
     val_info = meta["validation"]
@@ -996,88 +1010,10 @@ with tab_diag:
     spatial_info = meta["spatial_autocorrelation"]
     drift_info = meta["drift_report"]
 
-    d_col1, d_col2 = st.columns([6, 6], gap="medium")
-
-    with d_col1:
-        with st.container(border=True):
-            st.markdown(
-                '<div class="panel-heading">Validation integrity &amp; stacked ensemble weights</div>'
-                '<div class="panel-sub">Random CV overstates time-series generalization; model selection uses '
-                "temporal forward-holdout (Day 48 → Day 49).</div>",
-                unsafe_allow_html=True,
-            )
-            bench_models = pd.DataFrame(val_info["stacked_ensemble_benchmark"]["models"])
-            ens_fig = go.Figure()
-            ens_fig.add_trace(
-                go.Bar(
-                    x=bench_models["name"],
-                    y=bench_models["oof_r2"],
-                    marker_color=[
-                        "#2dd4bf" if n == "5-Model Ridge Stack" else "#334155"
-                        for n in bench_models["name"]
-                    ],
-                    text=[f"{v:.4f}" for v in bench_models["oof_r2"]],
-                    textposition="outside",
-                    name="5-Fold OOF R²",
-                )
-            )
-            ens_fig.update_layout(
-                height=265,
-                margin=dict(l=8, r=8, t=18, b=8),
-                paper_bgcolor="rgba(0,0,0,0)",
-                plot_bgcolor="rgba(0,0,0,0)",
-                font=dict(family="Outfit, sans-serif", color="#94a3b8", size=11.5),
-                yaxis=dict(
-                    range=[0.955, 0.976], title="OOF R²", gridcolor="rgba(148,163,184,0.08)"
-                ),
-                xaxis=dict(title=None),
-                showlegend=False,
-            )
-            st.plotly_chart(ens_fig, width="stretch")
-
-            st.markdown(
-                f"""
-                <table class="kv-table">
-                    <tr><td>Temporal forward-holdout R² (Day 48 → Day 49)</td><td>{val_info["temporal_forward_holdout"]["r2"]:.4f} (MAE {val_info["temporal_forward_holdout"]["mae"]:.4f})</td></tr>
-                    <tr><td>5-fold leak-free OOF R² (production LightGBM)</td><td>{val_info["oof_5fold"]["r2"]:.4f} (MAE {val_info["oof_5fold"]["mae"]:.4f})</td></tr>
-                    <tr><td>5-model Ridge stacked ensemble (competition test)</td><td>{val_info["stacked_ensemble_benchmark"]["leaderboard_accuracy"]:.2f} / 100</td></tr>
-                </table>
-                """,
-                unsafe_allow_html=True,
-            )
-
-    with d_col2:
-        with st.container(border=True):
-            st.markdown(
-                '<div class="panel-heading">Global TreeSHAP feature importance (top 12)</div>'
-                '<div class="panel-sub">Mean |SHAP| contribution in log1p demand space across 3,000 stratified samples.</div>',
-                unsafe_allow_html=True,
-            )
-            g_shap = list(reversed(meta["global_shap_top20"][:12]))
-            g_fig = go.Figure(
-                go.Bar(
-                    x=[x["mean_abs_shap_log"] for x in g_shap],
-                    y=[x["label"] for x in g_shap],
-                    orientation="h",
-                    marker_color="#14b8a6",
-                    hovertemplate="<b>%{y}</b>: %{x:.4f}<extra></extra>",
-                )
-            )
-            g_fig.update_layout(
-                height=310,
-                margin=dict(l=4, r=12, t=6, b=6),
-                paper_bgcolor="rgba(0,0,0,0)",
-                plot_bgcolor="rgba(0,0,0,0)",
-                font=dict(family="Outfit, sans-serif", color="#cbd5e1", size=11.5),
-                xaxis=dict(title="Mean |SHAP| (log1p scale)", gridcolor="rgba(148,163,184,0.08)"),
-                yaxis=dict(automargin=True),
-            )
-            st.plotly_chart(g_fig, width="stretch")
-
     with st.container(border=True):
         st.markdown(
-            '<div class="panel-heading">Reliability checks: calibration, spatial residuals &amp; drift</div>'
-            '<div class="panel-sub">CQR coverage on held-out future slots, Moran\'s I on prediction residuals, '
+            '<div class="panel-heading">Reliability checks: validation, calibration, spatial residuals &amp; drift</div>'
+            '<div class="panel-sub">Random CV overstates time-series generalisation, so the forward-holdout is the honest score. CQR coverage on held-out future slots, Moran\'s I on prediction residuals, '
             f"and Day 48 → Day 49 shift over the matched night window ({drift_info['matched_window']}).</div>",
             unsafe_allow_html=True,
         )
@@ -1087,6 +1023,8 @@ with tab_diag:
         t1.markdown(
             f"""
             <table class="kv-table">
+                <tr><td>Forward-holdout R² (Day 48 → Day 49)</td><td>{val_info["temporal_forward_holdout"]["r2"]:.4f} (MAE {val_info["temporal_forward_holdout"]["mae"]:.4f})</td></tr>
+                <tr><td>5-fold leak-free OOF R²</td><td>{val_info["oof_5fold"]["r2"]:.4f} (MAE {val_info["oof_5fold"]["mae"]:.4f})</td></tr>
                 <tr><td>Uncalibrated coverage (q10–q90)</td><td>{cqr_info["uncalibrated_picp"] * 100:.1f}%</td></tr>
                 <tr><td>CQR calibrated coverage (target 80%)</td><td>{cqr_info["calibrated_picp"] * 100:.1f}%</td></tr>
                 <tr><td>Moran's I, temporal-only baseline</td><td>{m_naive["morans_i"]:.4f}</td></tr>

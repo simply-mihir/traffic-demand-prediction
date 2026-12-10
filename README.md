@@ -67,7 +67,7 @@ The console is also published to GitHub Pages at <https://simply-mihir.github.io
 
 The Pages site calls a hosted copy of the API. `render.yaml` deploys it to Render (see `deploy/render/README.md`); set its URL in `web/config.js`. The free instance sleeps after about 15 idle minutes, so the first request can take up to a minute; the console shows an API status light at the top (green online, amber connecting, red inactive) and retries on its own.
 
-Cross-links default to the local ports above. For hosted deployments set `STREAMLIT_URL` on the API service and `WEB_CONSOLE_URL` on the Streamlit app.
+Cross-links pick sensible defaults: the Streamlit app links to the local console when it runs on `localhost` and to the public GitHub Pages console otherwise, and the console links to the hosted Streamlit dashboard. Override with `WEB_CONSOLE_URL` on the Streamlit app and `STREAMLIT_URL` on the API service.
 
 *(Privacy-safe serving: `app/artifacts/` stores only fitted encoders, compressed trees, and aggregated location metadata — zero raw competition rows are exposed.)*
 
