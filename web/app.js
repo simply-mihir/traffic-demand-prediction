@@ -90,6 +90,19 @@
 
   // Free hosting sleeps when idle, so the first request can fail or time out while the
   // container boots. Retry transient failures and tell the user why it is slow.
+  const STATUS = {
+    online: ["is-online", "API online", "The forecast API is online"],
+    connecting: ["is-connecting", "Connecting to API", "Connecting to the forecast API. A free server can take up to a minute to wake up."],
+    offline: ["is-offline", "API inactive", "The forecast API is not responding. Click to try again."],
+  };
+  function setApiStatus(kind) {
+    const el = $("api-status");
+    const [cls, text, title] = STATUS[kind];
+    el.className = `api-status ${cls}`;
+    el.title = title;
+    $("api-status-text").textContent = text;
+  }
+
   const TRANSIENT = new Set([408, 425, 429, 500, 502, 503, 504]);
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   async function request(path, init) {
@@ -98,16 +111,22 @@
       try {
         const res = await fetch(API + path, init);
         if (res.ok) {
+          setApiStatus("online");
           if (attempt > 1) clearError();
           return res.json();
         }
         if (!TRANSIENT.has(res.status) || attempt === MAX_TRIES) {
+          if (attempt === MAX_TRIES) setApiStatus("offline");
           throw new Error(`${res.status} ${res.statusText} for ${path}`);
         }
       } catch (err) {
         const network = err instanceof TypeError;
-        if (!network || attempt === MAX_TRIES) throw err;
+        if (!network || attempt === MAX_TRIES) {
+          if (network) setApiStatus("offline");
+          throw err;
+        }
       }
+      setApiStatus("connecting");
       showError("The API is waking up (free hosting sleeps when idle). Retrying, this can take up to a minute.");
       await sleep(Math.min(3000 * attempt, 9000));
     }
@@ -196,6 +215,9 @@
     }
     wireCellPicker();
     $("retry").addEventListener("click", () => boot());
+    $("api-status").addEventListener("click", () => {
+      if ($("api-status").classList.contains("is-offline")) boot();
+    });
     window.addEventListener("resize", debounce(() => {
       renderFlow(false);
       renderCurve();
@@ -863,11 +885,13 @@
   /* ---------- boot ---------- */
   async function boot() {
     if (NO_API) {
+      setApiStatus("offline");
       showError(
         "No forecast API is configured for this static page. Set window.CORRIDOR_API in config.js or open this page with ?api=https://your-api-host."
       );
       return;
     }
+    setApiStatus("connecting");
     readHash();
     syncControlsFromState();
     document.body.classList.add("is-loading", "is-booting");

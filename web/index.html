@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css" />
-  <link rel="stylesheet" href="styles.css?v=9" />
+  <link rel="stylesheet" href="styles.css?v=11" />
   <script>
     document.documentElement.classList.add("js");
     (function () {
@@ -32,6 +32,9 @@
         <a class="tab" id="link-repo" href="https://github.com/simply-mihir/traffic-demand-prediction" target="_blank" rel="noopener">Source</a>
       </nav>
       <div class="topbar-actions">
+        <button class="api-status is-connecting" id="api-status" type="button" role="status" aria-live="polite" title="Connecting to the forecast API">
+          <span class="api-dot" aria-hidden="true"></span><span id="api-status-text">Connecting to API</span>
+        </button>
         <button class="icon-btn" id="theme-toggle" type="button" aria-label="Switch colour theme">
           <i class="ph ph-sun" aria-hidden="true"></i>
         </button>
@@ -219,6 +222,6 @@
     </footer>
   </div>
   <script src="config.js"></script>
-  <script src="app.js?v=14" defer></script>
+  <script src="app.js?v=15" defer></script>
 </body>
 </html>
