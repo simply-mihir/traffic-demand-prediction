@@ -1,6 +1,6 @@
 # Deploy the API and web console to Render
 
-1. Sign in at https://dashboard.render.com and connect the GitHub repository.
+1. Sign in at https://dashboard.render.com.
 2. New > Blueprint, pick this repo. Render reads `render.yaml` at the repo root (Docker, free plan,
    health check on `/health`).
 3. When the deploy is live, copy the service URL (`https://<name>.onrender.com`) into

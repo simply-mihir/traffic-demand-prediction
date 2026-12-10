@@ -1,4 +1,4 @@
-.PHONY: install train artifacts ensemble app api space benchmark test lint clean all help
+.PHONY: install train artifacts ensemble app api benchmark test lint clean all help
 
 PYTHON ?= python
 
@@ -21,9 +21,6 @@ app:
 
 api:
 	uvicorn src.api:app --reload --port 8000
-
-space:
-	deploy/hf-api/build_space.sh dist/hf-api
 
 benchmark:
 	$(PYTHON) src/benchmark.py
@@ -51,7 +48,6 @@ help:
 	@echo "  ensemble   - Execute 5-model Ridge stacked-ensemble notebook"
 	@echo "  app        - Launch Streamlit live telemetry dashboard (:8501)"
 	@echo "  api        - Launch FastAPI inference microservice (:8000)"
-	@echo "  space      - Assemble the Hugging Face Docker Space for the API (dist/hf-api)"
 	@echo "  benchmark  - Run p50/p95/p99 CPU latency & throughput benchmark"
 	@echo "  test       - Run pytest suite + isolated synthetic smoke test"
 	@echo "  lint       - Run ruff check, ruff format --check, and mypy"
