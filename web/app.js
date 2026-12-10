@@ -308,14 +308,18 @@
     } else {
       const io = new IntersectionObserver(
         (entries) => {
+          // Keep observing so the reveal replays on every pass, scrolling down or up.
+          // data-side records which edge a card left through, so it re-enters from that side.
           for (const en of entries) {
             if (en.isIntersecting) {
               en.target.classList.add("in");
-              io.unobserve(en.target);
+            } else {
+              en.target.dataset.side = en.boundingClientRect.top < 0 ? "above" : "below";
+              en.target.classList.remove("in");
             }
           }
         },
-        { threshold: 0.08, rootMargin: "0px 0px -6% 0px" }
+        { threshold: [0, 0.08], rootMargin: "0px 0px -6% 0px" }
       );
       targets.forEach((el) => io.observe(el));
     }
@@ -404,6 +408,7 @@
 
   let lastCurveKey = "";
   async function loadCurve() {
+    if (!state.gh) return; // no cell chosen yet (the first snapshot is still loading)
     const key = [state.gh, state.weather, state.temp, state.road].join("|");
     if (key === lastCurveKey && state.curve) return;
     const id = ++state.seq.curve;

@@ -40,3 +40,14 @@ test("buttons are typed so they never submit a form", () => {
   const bad = [...html.matchAll(/<button\b(?![^>]*\btype=)[^>]*>/g)].map((m) => m[0]);
   assert.deepEqual(bad, []);
 });
+
+test("scroll reveal keeps observing so it replays on every pass", () => {
+  const block = app.slice(app.indexOf("function wireScroll"), app.indexOf("const bar = $(\"scroll-progress\")"));
+  assert.ok(!block.includes("unobserve"), "cards must not be unobserved after the first reveal");
+  assert.ok(block.includes('classList.remove("in")'), "cards must reset when they leave the viewport");
+});
+
+test("trajectory is never requested before a cell is chosen", () => {
+  const body = app.slice(app.indexOf("async function loadCurve"), app.indexOf("async function refreshAll"));
+  assert.match(body, /if \(!state\.gh\) return;/);
+});

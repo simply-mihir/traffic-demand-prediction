@@ -427,6 +427,7 @@ input[type="range"] { width: 100%; accent-color: var(--accent); height: 22px; ma
     opacity: 0; transform: translateY(34px) scale(0.985);
     transition: opacity 0.75s var(--ease), transform 0.85s var(--ease); transition-delay: var(--d, 0ms);
   }
+  html.js .tile[data-side="above"]:not(.in), html.js .scenario-bar[data-side="above"]:not(.in) { transform: translateY(-34px) scale(0.985); }
   html.js .tile.in, html.js .scenario-bar.in { opacity: 1; transform: none; }
   html.js .tile .map-wrap, html.js .tile .curve-wrap, html.js .tile .gauge-wrap, html.js .tile .flow {
     opacity: 0; transform: translateY(14px); transition: opacity 0.9s var(--ease) 0.15s, transform 0.9s var(--ease) 0.15s;
