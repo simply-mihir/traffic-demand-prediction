@@ -146,6 +146,25 @@ button { font: inherit; color: inherit; }
   transform: scaleX(0); transform-origin: left center; pointer-events: none;
 }
 
+/* Road simulation impact: shows what the what-if changed, right next to the control */
+.impact { grid-column: 1 / -1; display: grid; gap: 10px; padding: 14px 16px; border-radius: var(--r-input); background: var(--accent-soft); border: 1px solid var(--line-strong); }
+.impact[hidden] { display: none; }
+.impact-title { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; }
+.impact-title i { color: var(--accent); font-size: 18px; }
+.chips { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+.chip { display: grid; gap: 2px; padding: 10px 12px; border-radius: var(--r-input); background: var(--panel); box-shadow: inset 3px 3px 7px var(--neu-lo), inset -2px -2px 6px var(--neu-hi); }
+.chip-k { font-size: 12px; color: var(--muted); }
+.chip-v { font-size: 16px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.chip-v i { color: var(--muted); font-size: 13px; }
+.chip-d { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
+.chip.is-up .chip-d { color: var(--accent); }
+.chip.is-down .chip-d, .chip.is-same .chip-d { color: var(--muted); }
+@media (prefers-reduced-motion: no-preference) {
+  .impact.flash { animation: impact-in 0.6s var(--ease); }
+  @keyframes impact-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+}
+body.is-simulating .tile-flow, body.is-simulating .tile-map { box-shadow: 9px 9px 20px var(--neu-lo), -7px -7px 18px var(--neu-hi), 0 0 0 1px var(--accent); }
+
 /* Grid */
 .grid {
   display: grid;

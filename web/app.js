@@ -347,11 +347,24 @@
       weather: state.weather,
       temperature: state.temp,
     });
+    // With a road simulation on, also load the actual-roads snapshot so the page can show what changed.
+    const baseKey = q.toString();
+    const needBase = Boolean(state.road) && state.baseKey !== baseKey;
     if (state.road) q.set("road_override", state.road);
-    const data = await api(`/city/snapshot?${q}`);
+    const [data, base] = await Promise.all([
+      api(`/city/snapshot?${q}`),
+      needBase ? api(`/city/snapshot?${baseKey}`) : Promise.resolve(null),
+    ]);
     if (id !== state.seq.snap) return;
     state.cells = data.cells;
     state.byGh = new Map(data.cells.map((c) => [c.geohash, c]));
+    if (!state.road) {
+      state.baseCells = null;
+      state.baseKey = "";
+    } else if (base) {
+      state.baseCells = new Map(base.cells.map((c) => [c.geohash, c]));
+      state.baseKey = baseKey;
+    }
   }
 
   async function loadPrediction() {
@@ -421,10 +434,45 @@
     $("slot-big").textContent = `${String(state.hour).padStart(2, "0")}:${String(state.minute).padStart(2, "0")}`;
     renderFlow(state.firstFlow);
     state.firstFlow = false;
+    renderImpact();
     paintMap();
     renderCurve();
     renderGauge();
     renderDrivers();
+  }
+
+  /* ---------- road simulation: say plainly what the what-if changed ---------- */
+  function renderImpact() {
+    const box = $("impact");
+    const sim = state.road && state.baseCells;
+    box.hidden = !sim;
+    document.body.classList.toggle("is-simulating", Boolean(sim));
+    if (!sim) return;
+    const on = enabledCells();
+    const stat = (cells) => {
+      const p = cells.map((c) => c.pred);
+      return { mean: p.length ? p.reduce((a, b) => a + b, 0) / p.length : 0, hot: p.filter((v) => v >= 0.15).length };
+    };
+    const now = stat(on);
+    const was = stat(on.map((c) => state.baseCells.get(c.geohash)).filter(Boolean));
+    const sel = state.byGh.get(state.gh);
+    const selWas = state.baseCells.get(state.gh);
+    const pct = (a, b) => (b > 0 ? `${a >= b ? "+" : ""}${(((a - b) / b) * 100).toFixed(0)}%` : "");
+    const dChip = (label, from, to, a, b) => {
+      const dir = a - b > 1e-9 ? "up" : a - b < -1e-9 ? "down" : "same";
+      const icon = dir === "up" ? "arrow-up-right" : dir === "down" ? "arrow-down-right" : "equals";
+      return `<div class="chip is-${dir}"><span class="chip-k">${label}</span><span class="chip-v mono">${from} <i class="ph ph-arrow-right" aria-hidden="true"></i> ${to}</span><span class="chip-d mono"><i class="ph ph-${icon}" aria-hidden="true"></i>${dir === "same" ? "no change" : pct(a, b)}</span></div>`;
+    };
+    box.innerHTML =
+      `<div class="impact-title"><i class="ph ph-flask" aria-hidden="true"></i>Simulating every cell as ${state.road}. Compared with actual roads:</div>` +
+      `<div class="chips">` +
+      dChip("City mean demand", fmt(was.mean), fmt(now.mean), now.mean, was.mean) +
+      dChip("High or severe cells", was.hot.toLocaleString(), now.hot.toLocaleString(), now.hot, was.hot) +
+      (sel && selWas ? dChip(`Cell ${state.gh}`, fmt(selWas.pred), fmt(sel.pred), sel.pred, selWas.pred) : "") +
+      `</div>`;
+    box.classList.remove("flash");
+    void box.offsetWidth;
+    box.classList.add("flash");
   }
 
   /* ---------- render: flow ---------- */
@@ -440,7 +488,7 @@
     tween($("flow-mean"), mean, 4);
     $("p95").textContent = fmt(quantile(preds, 0.95), 3);
     $("hot-count").textContent = on.filter((c) => c.pred >= 0.15).length.toLocaleString();
-    $("flow-meta").textContent = `${on.length.toLocaleString()} of ${all.length.toLocaleString()} cells`;
+    $("flow-meta").textContent = `${on.length.toLocaleString()} of ${all.length.toLocaleString()} cells${state.road ? `, as ${state.road}` : ""}`;
 
     const groups = ROADS.map((r) => {
       const cs = all.filter((c) => c.road === r);
@@ -646,7 +694,7 @@
     }
     const c = state.byGh.get(state.gh);
     $("map-caption").textContent = c
-      ? `Selected ${c.geohash}: ${fmt(c.pred)} at ${$("slot-big").textContent}`
+      ? `Selected ${c.geohash}: ${fmt(c.pred)} at ${$("slot-big").textContent}${state.road ? `, every cell scored as ${state.road}` : ""}`
       : "Select any cell to forecast it.";
   }
 
