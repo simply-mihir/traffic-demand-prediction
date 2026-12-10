@@ -504,8 +504,7 @@
   function buildMap() {
     const svg = $("map");
     svg.innerHTML = "";
-    const W = 400, H = 440, pad = 22;
-    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    const W = MAP_W, H = MAP_H, pad = 22;
     const lats = state.cells.map((c) => c.lat);
     const lons = state.cells.map((c) => c.lon);
     const lat0 = (Math.min(...lats) + Math.max(...lats)) / 2;
@@ -529,6 +528,103 @@
       return n;
     });
     ringEl = svgEl("circle", { r: 9, fill: "none", "stroke-width": 2, "pointer-events": "none" }, svg);
+    view.k = 1;
+    applyView();
+  }
+
+  /* ---------- map zoom and pan: wheel with Ctrl or Cmd (also trackpad pinch), drag, buttons ---------- */
+  const MAP_W = 400, MAP_H = 440, MAX_ZOOM = 14;
+  const view = { k: 1, x: 0, y: 0 };
+  function applyView() {
+    const svg = $("map");
+    const w = MAP_W / view.k;
+    const h = MAP_H / view.k;
+    view.x = clamp(view.x, 0, MAP_W - w);
+    view.y = clamp(view.y, 0, MAP_H - h);
+    svg.setAttribute("viewBox", `${view.x.toFixed(2)} ${view.y.toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)}`);
+    svg.classList.toggle("is-zoomed", view.k > 1.001);
+    // keep dots readable: they grow a little with zoom but not as fast as the map
+    const f = Math.pow(view.k, 0.62);
+    const r = (3.3 / f).toFixed(2);
+    for (const n of mapNodes) n.setAttribute("r", r);
+    if (ringEl) {
+      ringEl.setAttribute("r", (9 / f).toFixed(2));
+      ringEl.setAttribute("stroke-width", (2 / f).toFixed(2));
+    }
+    $("map-zoom-in").disabled = view.k >= MAX_ZOOM - 0.001;
+    $("map-zoom-out").disabled = view.k <= 1.001;
+    $("map-zoom-reset").disabled = view.k <= 1.001;
+  }
+  function zoomAt(factor, px, py) {
+    const k = clamp(view.k * factor, 1, MAX_ZOOM);
+    view.x = px - ((px - view.x) * view.k) / k;
+    view.y = py - ((py - view.y) * view.k) / k;
+    view.k = k;
+    applyView();
+  }
+  const mapCentre = () => [view.x + MAP_W / view.k / 2, view.y + MAP_H / view.k / 2];
+  function svgPoint(e) {
+    const svg = $("map");
+    const m = svg.getScreenCTM();
+    if (!m) return mapCentre();
+    const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse());
+    return [p.x, p.y];
+  }
+  let suppressClick = false;
+  function wireMapZoom() {
+    const svg = $("map");
+    svg.addEventListener(
+      "wheel",
+      (e) => {
+        if (!(e.ctrlKey || e.metaKey)) return; // plain scrolling keeps moving the page
+        e.preventDefault();
+        const [px, py] = svgPoint(e);
+        zoomAt(Math.exp(-clamp(e.deltaY, -50, 50) * 0.012), px, py);
+      },
+      { passive: false }
+    );
+    svg.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || view.k <= 1.001) return;
+      const m = svg.getScreenCTM();
+      if (!m) return;
+      const startX = e.clientX, startY = e.clientY, vx = view.x, vy = view.y;
+      let moved = false;
+      const move = (ev) => {
+        const dx = ev.clientX - startX, dy = ev.clientY - startY;
+        if (!moved && Math.hypot(dx, dy) < 4) return;
+        moved = true;
+        svg.classList.add("is-panning");
+        $("map-tip").hidden = true;
+        view.x = vx - dx / m.a;
+        view.y = vy - dy / m.d;
+        applyView();
+      };
+      const up = () => {
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+        svg.classList.remove("is-panning");
+        if (moved) {
+          suppressClick = true;
+          setTimeout(() => (suppressClick = false), 0);
+        }
+      };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+    });
+    $("map-zoom-in").addEventListener("click", () => zoomAt(1.6, ...mapCentre()));
+    $("map-zoom-out").addEventListener("click", () => zoomAt(1 / 1.6, ...mapCentre()));
+    $("map-zoom-reset").addEventListener("click", () => {
+      view.k = 1;
+      applyView();
+    });
+    $("map-zoom-sel").addEventListener("click", () => {
+      const i = state.cells.findIndex((c) => c.geohash === state.gh);
+      if (i < 0 || !mapNodes[i]) return;
+      view.k = 5;
+      view.x = +mapNodes[i].getAttribute("cx") - MAP_W / view.k / 2;
+      view.y = +mapNodes[i].getAttribute("cy") - MAP_H / view.k / 2;
+      applyView();
+    });
   }
 
   function paintMap() {
@@ -558,6 +654,7 @@
     const svg = $("map");
     const tip = $("map-tip");
     svg.addEventListener("click", (e) => {
+      if (suppressClick) return;
       const gh = e.target.getAttribute && e.target.getAttribute("data-gh");
       if (gh) selectCell(gh);
     });
@@ -759,6 +856,7 @@
   wireControls();
   wireScroll();
   wireMap();
+  wireMapZoom();
   wireCurve();
   syncSegments();
   boot();

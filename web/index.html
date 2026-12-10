@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css" />
-  <link rel="stylesheet" href="styles.css?v=7" />
+  <link rel="stylesheet" href="styles.css?v=8" />
   <script>
     document.documentElement.classList.add("js");
     (function () {
@@ -114,6 +114,13 @@
         <div class="map-wrap">
           <svg id="map" role="img" aria-label="Scatter map of all geohash cells coloured by predicted demand. Select a cell to inspect it."></svg>
           <div class="tooltip" id="map-tip" hidden></div>
+          <div class="map-tools" role="group" aria-label="Map zoom">
+            <button type="button" class="map-btn" id="map-zoom-in" aria-label="Zoom in"><i class="ph ph-plus" aria-hidden="true"></i></button>
+            <button type="button" class="map-btn" id="map-zoom-out" aria-label="Zoom out"><i class="ph ph-minus" aria-hidden="true"></i></button>
+            <button type="button" class="map-btn" id="map-zoom-sel" aria-label="Zoom to the selected cell"><i class="ph ph-crosshair" aria-hidden="true"></i></button>
+            <button type="button" class="map-btn" id="map-zoom-reset" aria-label="Reset the map view"><i class="ph ph-arrows-in" aria-hidden="true"></i></button>
+          </div>
+          <div class="map-hint" aria-hidden="true">Ctrl + scroll to zoom, drag to pan</div>
         </div>
         <p class="caption map-caption" id="map-caption">Select any cell to forecast it.</p>
       </section>
@@ -211,6 +218,6 @@
     </footer>
   </div>
   <script src="config.js"></script>
-  <script src="app.js?v=11" defer></script>
+  <script src="app.js?v=13" defer></script>
 </body>
 </html>

@@ -229,7 +229,20 @@ button { font: inherit; color: inherit; }
 
 /* Map */
 .map-wrap { position: relative; flex: 1; min-height: 360px; border-radius: var(--r-input); background: var(--panel); overflow: hidden; box-shadow: var(--neu-in); }
-#map { position: absolute; inset: 0; width: 100%; height: 100%; }
+#map { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+#map.is-zoomed { cursor: grab; }
+#map.is-panning, #map.is-panning circle { cursor: grabbing; }
+.map-tools { position: absolute; top: 10px; right: 10px; z-index: 4; display: grid; gap: 6px; }
+.map-btn {
+  width: 34px; height: 34px; border-radius: 999px; border: 1px solid transparent; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; font-size: 16px;
+  background: var(--panel); color: var(--text); box-shadow: 3px 3px 7px var(--neu-lo), -2px -2px 6px var(--neu-hi);
+  transition: transform 0.2s var(--ease), color 0.2s;
+}
+.map-btn:hover { color: var(--accent); }
+.map-btn:active { transform: scale(0.94); box-shadow: inset 2px 2px 5px var(--neu-lo), inset -2px -2px 4px var(--neu-hi); }
+.map-btn:disabled { opacity: 0.35; cursor: default; }
+.map-hint { position: absolute; left: 12px; bottom: 10px; z-index: 4; font-size: 11px; color: var(--muted); pointer-events: none; }
 #map circle { cursor: pointer; transition: opacity 0.25s; }
 #map circle:hover { stroke: var(--text); stroke-width: 1.5; }
 .legend { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); }
