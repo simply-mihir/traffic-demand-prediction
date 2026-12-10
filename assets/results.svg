@@ -10,7 +10,7 @@
 
   <!-- title -->
   <text x="40" y="44" fill="#e6edf3" font-size="20" font-weight="800" letter-spacing="-0.3">Model Performance by Approach</text>
-  <text x="40" y="64" fill="#7d8590" font-size="12">accuracy = max(0, 100 · R²)  ·  forward holdout and 5-fold out-of-fold (OOF)</text>
+  <text x="40" y="64" fill="#7d8590" font-size="12">accuracy = max(0, 100 · R²)  ·  forward holdout, 5-fold out-of-fold (OOF) and leaderboard</text>
   <line x1="40" y1="80" x2="780" y2="80" stroke="#21262d"/>
 
   <!-- plot area: bars start x=250, scale 4.4 px/pt, 100 -> x=690; labels sit OUTSIDE bar end -->
@@ -39,7 +39,7 @@
   <text x="686.8" y="221" fill="#58a6ff" font-size="13" font-weight="700">96.5</text>
   <rect x="250" y="245" width="430.5" height="36" rx="6" fill="url(#bar3)" filter="url(#hglow)"/>
   <text x="242" y="261" fill="#f0e9ff" font-size="12.5" font-weight="800" text-anchor="end">Stacked Ensemble ★</text>
-  <text x="242" y="275" fill="#6e7681" font-size="10" text-anchor="end">5-fold OOF</text>
+  <text x="242" y="275" fill="#6e7681" font-size="10" text-anchor="end">competition leaderboard</text>
   <text x="692.5" y="268" fill="#d2a8ff" font-size="13" font-weight="800">97.85</text>
 
   <!-- divider before footnotes (OUTSIDE plot) -->
@@ -49,5 +49,5 @@
   <circle cx="48" cy="364" r="3.5" fill="#a371f7"/>
   <text x="60" y="368" fill="#9aa4b1" font-size="11"><tspan font-weight="700" fill="#d2a8ff">Ensemble = </tspan>LightGBM + XGBoost + CatBoost + HistGradientBoosting + ExtraTrees, stacked via a Ridge meta-learner.</text>
   <circle cx="48" cy="386" r="3.5" fill="#3fb950"/>
-  <text x="60" y="390" fill="#9aa4b1" font-size="11">Forward holdout: train on Day 48, score Day 49 01:15 to 02:00. Random 5-fold OOF is an optimistic upper bound.</text>
+  <text x="60" y="390" fill="#9aa4b1" font-size="11">Forward holdout: train on Day 48, score Day 49 01:15 to 02:00. Random 5-fold OOF is optimistic. Leaderboard uses hidden labels.</text>
 </svg>

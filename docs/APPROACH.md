@@ -56,7 +56,7 @@ yielding finite-sample calibrated intervals $[\max(0, \hat{q}_{0.10}(x) - \hat{Q
 
 ## 4. Spatial Statistics & Temporal Drift Diagnostics (`src/diagnostics.py`)
 
-- **Global Moran's $I$ Spatial Autocorrelation:** Over the row-standardized `k=6` spatial weight matrix $W$, residuals from a temporal-only baseline exhibit severe geographic clustering ($I = 0.4302, z = 24.3, p = 0.005$). Incorporating geohash encodings, K-means clusters, and `nb_demand` spillover reduces residual Moran's $I$ to **$0.1320$ (`-69.3%` spatial clustering)**.
+- **Global Moran's $I$ Spatial Autocorrelation:** Over the row-standardized `k=6` spatial weight matrix $W$, residuals from a temporal-only baseline exhibit severe geographic clustering ($I = 0.4302, z = 28.3, p = 0.005$). Incorporating geohash encodings, K-means clusters, and `nb_demand` spillover reduces residual Moran's $I$ to **$0.1320$ (`-69.3%` spatial clustering)**.
 - **Temporal Regime-Shift Monitor (PSI & KS):** Compares matched `00:00–02:00` distributions between Day 48 and Day 49 using **Population Stability Index (PSI)** and two-sample **Kolmogorov-Smirnov** statistics (`ks_statistic`, `ks_pvalue`), surfacing distribution shifts alongside `/health` and `/diagnostics`.
 
 ---

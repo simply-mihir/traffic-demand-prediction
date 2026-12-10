@@ -60,7 +60,7 @@
 | **Result** | `97.85` competition accuracy from a 5-model stacked ensemble; the production LightGBM scores `R² 0.965` in 5-fold CV and `R² 0.80` on a strict forward holdout (see [Limitations](#limitations-and-next-steps)) |
 | **Uncertainty** | Conformal 80% intervals with `83.8%` measured forward coverage (raw quantiles gave `70.1%`) |
 | **Explainability** | Exact TreeSHAP drivers for every prediction, shown in both front ends |
-| **Serving** | Typed FastAPI service, about `50 ms` per scored cell with SHAP, `0.363 ms/row` in batch, live drift monitor |
+| **Serving** | Typed FastAPI service, about `36 ms` per scored cell with SHAP in process (`47 ms` over HTTP), `0.363 ms/row` in batch, live drift monitor |
 | **Front ends** | A static JavaScript console on GitHub Pages and a Streamlit dashboard with a 3D city map |
 | **Quality** | 50 automated tests (33 `pytest`, 17 `node:test`), `ruff`, `mypy`, CI on every push, an HTTP load test in CI |
 | **Delivery** | GitHub Actions to GitHub Pages and Render, Docker, `make` targets for every workflow |
@@ -85,7 +85,7 @@ This project solves an urban **spatio-temporal travel-demand forecasting** chall
 Key engineering and data-science pillars:
 
 - **Zero-leakage stateful feature pipeline (`SpatioTemporalFeatureBuilder`)** — scikit-learn `BaseEstimator` / `TransformerMixin` computing strictly out-of-fold Bayesian target encodings, denoised reference-day profiles, night-window regime calibration, K-means geo-clusters (`k=30`), and `k=6` spatial neighbour spillover with zero train-serve skew between batch training and single-row API inference.
-- **5-model stacked ensemble (`97.85` accuracy)** — LightGBM + XGBoost + CatBoost + HistGradientBoosting + ExtraTrees combined via a non-negative Ridge meta-learner.
+- **5-model stacked ensemble (`97.85` competition accuracy)** — LightGBM + XGBoost + CatBoost + HistGradientBoosting + ExtraTrees combined via a non-negative Ridge meta-learner.
 - **Calibrated uncertainty & spatial statistics** — **Conformalized Quantile Regression (CQR)** lifts temporal holdout interval coverage from `70.1%` (raw quantiles) to **`83.8%`** (80% nominal target), while spatial features reduce **Global Moran's $I$** residual autocorrelation by **`69.3%`** (`0.4302` → `0.1320`).
 - **Production serving & observability** — Typed **FastAPI** microservice (`~11,811 predictions/sec` vectorized CPU throughput, `0.363 ms/row` HTTP batch latency), **PSI / Kolmogorov-Smirnov** drift monitoring, and a live **Streamlit + PyDeck + Plotly** console.
 
@@ -344,7 +344,7 @@ These runs used `RATE_LIMIT_PER_MIN=0`, because a load test from one address wou
 |----------|---------------------|:-----:|
 | Persistence baseline (`src/baseline.py`) | Copy the same slot from Day 48, forward holdout (`Day 49 01:15–02:00`) | `R² = 0.6326` (`63.26`) |
 | Production LightGBM + CQR (`src/export_artifacts.py`) | Temporal forward holdout (`Day 48 → Day 49`) | `R² = 0.8009` (`MAE = 0.0347`) |
-| Production LightGBM (`src/solution.py`) | 5-fold leak-free OOF | `R² = 0.9654` (`96.54`) |
+| Production LightGBM (`src/solution.py`) | 5-fold out-of-fold (random folds) | `R² = 0.9654` (`96.54`) |
 | **5-Model Ridge Stacked Ensemble** (`02_stacked_ensemble.ipynb`) | **Competition Leaderboard (`100 × R²`)** | **97.85** |
 
 ### Feature ablation
@@ -409,7 +409,7 @@ See [deploy/render/README.md](deploy/render/README.md) for the Render steps.
 
 ## Limitations and Next Steps
 
-- **Honest generalisation gap.** 5-fold OOF R² is `0.965`, but the forward holdout (train on earlier time, predict later) is `0.80`. Random folds leak neighbouring time slots, so use the forward number for expectations about future days.
+- **Three different scores, three different tests.** The `97.85` is the competition leaderboard score on the hidden Day 49 `02:15–13:45` labels, so it cannot be reproduced from this repo. The reproducible numbers are the 5-fold out-of-fold R² of `0.965`, which uses random folds and so lets the model see neighbouring time slots (optimistic), and the forward-holdout R² of `0.80` on a 45 minute window (`Day 49 01:15–02:00`, 3,061 rows), which is time-honest but narrow and noisy. Read `0.80` as a conservative check, not as a forecast of the leaderboard, and do not compare the three directly.
 - **Two days of history.** The data covers Day 48 and the first hours of Day 49, so weekly seasonality and holidays are not learned.
 - **Regime shift.** Night demand rose `1.56×` from Day 48 to Day 49 (PSI `0.105`, moderate). The night-window calibration helps but is estimated from about two hours.
 - **Interval coverage.** CQR reaches `83.8%` against an 80% target on one forward window; it is a finite-sample check, not a guarantee for every cell.

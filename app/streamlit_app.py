@@ -1024,7 +1024,7 @@ with tab_diag:
             f"""
             <table class="kv-table">
                 <tr><td>Forward-holdout R² (Day 48 → Day 49)</td><td>{val_info["temporal_forward_holdout"]["r2"]:.4f} (MAE {val_info["temporal_forward_holdout"]["mae"]:.4f})</td></tr>
-                <tr><td>5-fold leak-free OOF R²</td><td>{val_info["oof_5fold"]["r2"]:.4f} (MAE {val_info["oof_5fold"]["mae"]:.4f})</td></tr>
+                <tr><td>5-fold out-of-fold R² (random folds)</td><td>{val_info["oof_5fold"]["r2"]:.4f} (MAE {val_info["oof_5fold"]["mae"]:.4f})</td></tr>
                 <tr><td>Uncalibrated coverage (q10–q90)</td><td>{cqr_info["uncalibrated_picp"] * 100:.1f}%</td></tr>
                 <tr><td>CQR calibrated coverage (target 80%)</td><td>{cqr_info["calibrated_picp"] * 100:.1f}%</td></tr>
                 <tr><td>Moran's I, temporal-only baseline</td><td>{m_naive["morans_i"]:.4f}</td></tr>
