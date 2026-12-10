@@ -6,6 +6,7 @@ Run with:
 
 from __future__ import annotations
 
+import os
 import sys
 import time
 from pathlib import Path
@@ -16,6 +17,9 @@ from fastapi.testclient import TestClient
 _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
+
+# The in-process client would otherwise hit the per-client rate limit and time 429 replies.
+os.environ.setdefault("RATE_LIMIT_PER_MIN", "0")
 
 from src.api import app  # noqa: E402
 from src.inference import TrafficDemandPredictor  # noqa: E402

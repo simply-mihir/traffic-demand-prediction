@@ -4,12 +4,12 @@
 
 ### Spatio-temporal forecasting, conformal uncertainty & real-time ML serving on a 15-minute geohash grid
 
-[![Python](https://img.shields.io/badge/Python-3.9%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![scikit-learn](https://img.shields.io/badge/scikit--learn-pipeline-F7931E?logo=scikitlearn&logoColor=white)](https://scikit-learn.org/)
 [![LightGBM](https://img.shields.io/badge/LightGBM-CQR%20%2B%20TreeSHAP-9ACD32)](https://lightgbm.readthedocs.io/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-REST%20microservice-009688?logo=fastapi&logoColor=white)](src/api.py)
 [![Pytest](https://img.shields.io/badge/pytest-31%20passing-0A9EDC?logo=pytest&logoColor=white)](tests/)
-[![Console tests](https://img.shields.io/badge/node%3Atest-15%20passing-5FA04E?logo=nodedotjs&logoColor=white)](tests/js/)
+[![Console tests](https://img.shields.io/badge/node%3Atest-17%20passing-5FA04E?logo=nodedotjs&logoColor=white)](tests/js/)
 [![CI](https://github.com/simply-mihir/traffic-demand-prediction/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/simply-mihir/traffic-demand-prediction/actions/workflows/ci.yml)
 [![Docker](https://img.shields.io/badge/Docker-Compose%20ready-2496ED?logo=docker&logoColor=white)](docker-compose.yml)
 [![Demo](https://img.shields.io/badge/Live_Demo-Streamlit-FF4B4B?logo=streamlit&logoColor=white)](https://traffic-demand-prediction-simply-mihir.streamlit.app/)
@@ -60,9 +60,9 @@
 | **Result** | `97.85` competition accuracy from a 5-model stacked ensemble; the production LightGBM scores `R² 0.965` in 5-fold CV and `R² 0.80` on a strict forward holdout (see [Limitations](#limitations-and-next-steps)) |
 | **Uncertainty** | Conformal 80% intervals with `83.8%` measured forward coverage (raw quantiles gave `70.1%`) |
 | **Explainability** | Exact TreeSHAP drivers for every prediction, shown in both front ends |
-| **Serving** | Typed FastAPI service, about `50 ms` per scored cell with SHAP, `0.383 ms/row` in batch, live drift monitor |
+| **Serving** | Typed FastAPI service, about `50 ms` per scored cell with SHAP, `0.363 ms/row` in batch, live drift monitor |
 | **Front ends** | A static JavaScript console on GitHub Pages and a Streamlit dashboard with a 3D city map |
-| **Quality** | 46 automated tests (31 `pytest`, 15 `node:test`), `ruff`, `mypy`, CI on every push, an HTTP load test in CI |
+| **Quality** | 48 automated tests (31 `pytest`, 17 `node:test`), `ruff`, `mypy`, CI on every push, an HTTP load test in CI |
 | **Delivery** | GitHub Actions to GitHub Pages and Render, Docker, `make` targets for every workflow |
 
 ### What this project demonstrates
@@ -87,7 +87,7 @@ Key engineering and data-science pillars:
 - **Zero-leakage stateful feature pipeline (`SpatioTemporalFeatureBuilder`)** — scikit-learn `BaseEstimator` / `TransformerMixin` computing strictly out-of-fold Bayesian target encodings, denoised reference-day profiles, night-window regime calibration, K-means geo-clusters (`k=30`), and `k=6` spatial neighbour spillover with zero train-serve skew between batch training and single-row API inference.
 - **5-model stacked ensemble (`97.85` accuracy)** — LightGBM + XGBoost + CatBoost + HistGradientBoosting + ExtraTrees combined via a non-negative Ridge meta-learner.
 - **Calibrated uncertainty & spatial statistics** — **Conformalized Quantile Regression (CQR)** lifts temporal holdout interval coverage from `70.1%` (raw quantiles) to **`83.8%`** (80% nominal target), while spatial features reduce **Global Moran's $I$** residual autocorrelation by **`69.3%`** (`0.4302` → `0.1320`).
-- **Production serving & observability** — Typed **FastAPI** microservice (`~11,262 predictions/sec` vectorized CPU throughput, `0.383 ms/row` HTTP batch latency), **PSI / Kolmogorov-Smirnov** drift monitoring, and a live **Streamlit + PyDeck + Plotly** console.
+- **Production serving & observability** — Typed **FastAPI** microservice (`~11,811 predictions/sec` vectorized CPU throughput, `0.363 ms/row` HTTP batch latency), **PSI / Kolmogorov-Smirnov** drift monitoring, and a live **Streamlit + PyDeck + Plotly** console.
 
 > **Competition evaluation metric:** `accuracy = max(0, 100 × R²(actual, predicted))`
 
@@ -149,6 +149,7 @@ make app
 make api
 
 # 4. Run lint, static type checking, the pytest suite and the console (node) tests
+#    (needs Python 3.10+ and Node 18+; the console tests install no npm packages)
 make lint && make test
 ```
 
@@ -246,11 +247,11 @@ Measured warm CPU performance (`python src/benchmark.py`):
 
 | Workload | p50 (ms) | p95 (ms) | p99 (ms) | Throughput / Notes |
 |---|---:|---:|---:|---|
-| Single query (point + 80% CQR interval) | `24.95` | `31.63` | `63.46` | Point + `q10`/`q90` + CQR calibration |
-| Single query (+ exact TreeSHAP drivers) | `35.61` | `41.56` | `43.66` | Top-8 exact additive SHAP attributions |
-| 24-hour trajectory (`96 × 15m` slots) | `59.80` | `80.91` | `86.65` | Full daily profile + uncertainty band |
-| Full city grid (`1,249` geohash cells) | `110.90` | `123.42` | `123.99` | **`~11,262 predictions/sec`** |
-| FastAPI `POST /predict/batch` (250 rows) | `95.71` | `104.32` | `106.23` | **`0.383 ms/row`** end-to-end HTTP |
+| Single query (point + 80% CQR interval) | `24.50` | `33.56` | `35.63` | Point + `q10`/`q90` + CQR calibration |
+| Single query (+ exact TreeSHAP drivers) | `36.05` | `40.32` | `41.34` | Top-8 exact additive SHAP attributions |
+| 24-hour trajectory (`96 × 15m` slots) | `49.91` | `54.79` | `58.41` | Full daily profile + uncertainty band |
+| Full city grid (`1,249` geohash cells) | `105.75` | `130.50` | `134.29` | **`~11,811 predictions/sec`** |
+| FastAPI `POST /predict/batch` (250 rows) | `90.81` | `100.28` | `116.56` | **`0.363 ms/row`** end-to-end HTTP |
 
 #### Rate Limiting
 
@@ -377,7 +378,7 @@ See [docs/APPROACH.md](docs/APPROACH.md) for the complete mathematical write-up,
 | Suite | Count | What it checks |
 |---|---:|---|
 | `pytest` | 31 | Zero-leakage features and train-serve parity, CQR coverage, Moran's $I$ and PSI maths, API contract and validation, serving drift monitor, rate limiting and batch cap, headless Streamlit what-if |
-| `node:test` (`tests/js/`) | 15 | Console logic (colour scale, congestion tiers, quantiles, shareable links, impact maths) and page wiring (ids exist and are unique, scripts load in order) |
+| `node:test` (`tests/js/`) | 17 | Console logic (colour scale, congestion tiers, quantiles, shareable links, impact maths) and page wiring (ids exist and are unique, scripts load in order) |
 | Synthetic smoke test | 1 | Trains end to end on generated data and validates the submission file |
 | HTTP load test | CI gate | Starts the API and checks error rate and a p95 budget |
 
@@ -462,6 +463,7 @@ traffic-demand-prediction/
 │   ├── test_api.py                 # FastAPI TestClient contract & 422 validation tests
 │   ├── test_streamlit_app.py       # Headless Streamlit AppTest What-If interaction test
 │   ├── test_monitoring.py          # PSI maths, bounded window, drift flags, API endpoint
+│   ├── conftest.py                 # Resets the rate limiter between tests
 │   ├── test_ratelimit.py           # Token bucket, 429 + Retry-After, batch cap
 │   ├── js/                         # Console tests (node:test): lib.test.js, structure.test.js
 │   ├── make_synth_and_check.py     # Isolated end-to-end synthetic training smoke test

@@ -7,7 +7,7 @@ name = "traffic-demand-prediction"
 version = "5.0.0"
 description = "Spatio-temporal traffic demand forecasting on a 15-minute geohash grid"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 license = { text = "MIT" }
 authors = [{ name = "Mihir" }]
 dependencies = [
