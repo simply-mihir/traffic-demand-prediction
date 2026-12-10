@@ -12,7 +12,7 @@
   const onStaticHost = window.location.hostname.endsWith("github.io");
   const API = configured || new URL("../", window.location.href).pathname.replace(/\/$/, "");
   const NO_API = !configured && onStaticHost;
-  const ROADS = ["Highway", "Street", "Residential"];
+  const { ROADS } = window.CorridorLib;
   const SVGNS = "http://www.w3.org/2000/svg";
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -35,8 +35,8 @@
   };
 
   /* ---------- helpers ---------- */
-  const fmt = (v, d = 4) => Number(v).toFixed(d);
-  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  const { fmt, clamp, hexToRgb, quantile, percentRankBelow, summarise, pctChange, encodeScenario, decodeScenario } =
+    window.CorridorLib;
   const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   const debounce = (fn, ms) => {
     let t;
@@ -51,26 +51,12 @@
     if (parent) parent.appendChild(n);
     return n;
   };
-  const hexToRgb = (h) => {
-    const s = h.replace("#", "");
-    return [0, 2, 4].map((i) => parseInt(s.slice(i, i + 2), 16));
-  };
   let ramp = { lo: [58, 66, 80], hi: [196, 238, 90] };
   const readRamp = () => {
     ramp = { lo: hexToRgb(css("--ramp-lo")), hi: hexToRgb(css("--ramp-hi")) };
   };
-  const rampColor = (t) => {
-    const k = Math.pow(clamp(t, 0, 1), 0.7);
-    const c = ramp.lo.map((a, i) => Math.round(a + (ramp.hi[i] - a) * k));
-    return `rgb(${c[0]},${c[1]},${c[2]})`;
-  };
-  // Same cut points as the API's congestion levels; the map colour scale tops out at 0.5.
-  const TIERS = [
-    { key: "low", label: "Low", range: "under 0.05", mid: 0.025 },
-    { key: "moderate", label: "Moderate", range: "0.05 to 0.15", mid: 0.1 },
-    { key: "high", label: "High", range: "0.15 to 0.35", mid: 0.25 },
-    { key: "severe", label: "Severe", range: "0.35 and above", mid: 0.42 },
-  ];
+  const rampColor = (t) => window.CorridorLib.rampColor(ramp, t);
+  const { TIERS } = window.CorridorLib;
   function paintLegends() {
     const stops = Array.from({ length: 11 }, (_, i) => `${rampColor(i / 10)} ${i * 10}%`).join(", ");
     $("scale-bar").style.background = `linear-gradient(90deg, ${stops})`;
@@ -85,10 +71,10 @@
     if (!c || !state.cells.length) return;
     const preds = state.cells.map((x) => x.pred);
     const mean = preds.reduce((a, b) => a + b, 0) / preds.length;
-    const below = preds.filter((v) => v < c.pred).length;
+    const pct = percentRankBelow(preds, c.pred);
     $("cmp-cell").textContent = fmt(c.pred);
     $("cmp-mean").textContent = fmt(mean);
-    $("cmp-pct").textContent = `${Math.round((below / preds.length) * 100)}% of cells`;
+    $("cmp-pct").textContent = `${pct}% of cells`;
   }
   const tween = (el, to, dp) => {
     const from = parseFloat(el.dataset.v || "0") || 0;
@@ -106,14 +92,6 @@
     };
     requestAnimationFrame(step);
   };
-  const quantile = (arr, q) => {
-    if (!arr.length) return 0;
-    const s = [...arr].sort((a, b) => a - b);
-    const i = (s.length - 1) * q;
-    const lo = Math.floor(i);
-    return s[lo] + (s[Math.min(lo + 1, s.length - 1)] - s[lo]) * (i - lo);
-  };
-
   // Free hosting sleeps when idle, so the first request can fail or time out while the
   // container boots. Retry transient failures and tell the user why it is slow.
   const STATUS = {
@@ -185,28 +163,13 @@
 
   /* ---------- shareable URL state (#gh=...&t=08:30&w=Sunny&temp=24&road=) ---------- */
   function writeHash() {
-    if (!state.gh) return;
-    const p = new URLSearchParams({
-      gh: state.gh,
-      t: `${String(state.hour).padStart(2, "0")}:${String(state.minute).padStart(2, "0")}`,
-      w: state.weather,
-      temp: String(state.temp),
-    });
-    if (state.road) p.set("road", state.road);
-    history.replaceState(null, "", `#${p}`);
+    const h = encodeScenario(state);
+    if (h) history.replaceState(null, "", `#${h}`);
   }
   function readHash() {
-    const p = new URLSearchParams(window.location.hash.replace(/^#/, ""));
-    const t = /^(\d{1,2}):(\d{2})$/.exec(p.get("t") || "");
-    if (t && +t[1] <= 23 && [0, 15, 30, 45].includes(+t[2])) {
-      state.hour = +t[1];
-      state.minute = +t[2];
-    }
-    if (["Sunny", "Foggy", "Rainy", "Snowy"].includes(p.get("w"))) state.weather = p.get("w");
-    const temp = parseFloat(p.get("temp"));
-    if (Number.isFinite(temp) && temp >= -5 && temp <= 45) state.temp = temp;
-    if (ROADS.includes(p.get("road"))) state.road = p.get("road");
-    state.hashGh = (p.get("gh") || "").toLowerCase();
+    const { gh, ...rest } = decodeScenario(window.location.hash);
+    Object.assign(state, rest);
+    state.hashGh = gh;
   }
   function syncControlsFromState() {
     syncSegments();
@@ -497,15 +460,11 @@
     document.body.classList.toggle("is-simulating", Boolean(sim));
     if (!sim) return;
     const on = enabledCells();
-    const stat = (cells) => {
-      const p = cells.map((c) => c.pred);
-      return { mean: p.length ? p.reduce((a, b) => a + b, 0) / p.length : 0, hot: p.filter((v) => v >= 0.15).length };
-    };
-    const now = stat(on);
-    const was = stat(on.map((c) => state.baseCells.get(c.geohash)).filter(Boolean));
+    const now = summarise(on);
+    const was = summarise(on.map((c) => state.baseCells.get(c.geohash)).filter(Boolean));
     const sel = state.byGh.get(state.gh);
     const selWas = state.baseCells.get(state.gh);
-    const pct = (a, b) => (b > 0 ? `${a >= b ? "+" : ""}${(((a - b) / b) * 100).toFixed(0)}%` : "");
+    const pct = pctChange;
     const dChip = (label, from, to, a, b) => {
       const dir = a - b > 1e-9 ? "up" : a - b < -1e-9 ? "down" : "same";
       const icon = dir === "up" ? "arrow-up-right" : dir === "down" ? "arrow-down-right" : "equals";

@@ -1,4 +1,4 @@
-.PHONY: install train artifacts ensemble app api benchmark test lint clean all help
+.PHONY: install train artifacts reference ensemble app api benchmark loadtest test test-js lint clean all help
 
 PYTHON ?= python
 
@@ -25,9 +25,24 @@ api:
 benchmark:
 	$(PYTHON) src/benchmark.py
 
+# Real HTTP load test against a running server: make loadtest URL=http://127.0.0.1:8000 USERS=10 REQUESTS=300
+URL ?= http://127.0.0.1:8000
+USERS ?= 10
+REQUESTS ?= 300
+loadtest:
+	$(PYTHON) src/loadtest.py --url $(URL) --users $(USERS) --requests $(REQUESTS)
+
+# Rebuild the serving-time drift reference after retraining
+reference:
+	$(PYTHON) src/build_reference.py
+
+test-js:
+	node --test tests/js/*.test.js
+
 test:
 	pytest -v
 	$(PYTHON) tests/make_synth_and_check.py
+	node --test tests/js/*.test.js
 
 lint:
 	ruff check src/ app/ tests/

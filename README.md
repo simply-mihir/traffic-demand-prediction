@@ -91,6 +91,22 @@ Measured warm CPU performance (`python src/benchmark.py`):
 | Full city grid (`1,249` geohash cells) | `110.90` | `123.42` | `123.99` | **`~11,262 predictions/sec`** |
 | FastAPI `POST /predict/batch` (250 rows) | `95.71` | `104.32` | `106.23` | **`0.383 ms/row`** end-to-end HTTP |
 
+#### Concurrent HTTP load test (`make loadtest`)
+
+`src/loadtest.py` drives a running server with several simulated users over real HTTP (60% `/predict` with TreeSHAP, 30% `/city/snapshot`, 10% `/health`; standard library only). Local run on a laptop, one Uvicorn worker, 0 errors in every run:
+
+| Users | Requests | Throughput | `/predict` p50 / p95 (ms) | `/city/snapshot` p50 / p95 (ms) |
+|---:|---:|---:|---:|---:|
+| 1 | 150 | `16.6` req/s | `48` / `63` | `143` / `167` |
+| 10 | 400 | `25.7` req/s | `479` / `638` | `61` / `879` |
+| 30 | 600 | `43.0` req/s | `875` / `1173` | `375` / `526` |
+
+Scoring is CPU bound, so latency grows with concurrency while throughput saturates on one core; a single idle request stays near 50 ms. The free Render instance has a fraction of a CPU, so expect slower numbers there. CI runs a small version of this test with a p95 budget.
+
+#### Serving-time drift monitoring (`GET /monitoring/drift`)
+
+`diagnostics.json` already reports drift between two training days. `src/monitoring.py` adds the production side: a bounded in-memory window of the last 2,000 requests (hour, temperature, weather, road type and the predicted demand; no geohash, IP or user data, nothing written to disk) is compared with a reference profile built from the training data (`make reference`, `app/artifacts/serving_reference.json`, 1 KB) using the Population Stability Index. The endpoint returns a PSI and a `stable` / `moderate_shift` / `significant_regime_shift` status per feature once at least 50 requests are in the window. Shifted inputs, such as a heat wave or an all-snow day, are flagged in the unit tests. Because the window resets when the free instance sleeps, treat it as a live indicator, not a long-term record.
+
 ---
 
 ## Geospatial Analysis
@@ -205,7 +221,7 @@ make app
 # 3. Launch the FastAPI inference microservice (:8000/docs for OpenAPI UI)
 make api
 
-# 4. Run full lint, static type checking, and 12-test pytest suite
+# 4. Run lint, static type checking, the pytest suite and the console (node) tests
 make lint && make test
 ```
 
@@ -217,7 +233,10 @@ make lint && make test
 | `make app` | Start the interactive Streamlit + PyDeck + TreeSHAP dashboard (`:8501`) |
 | `make api` | Start the FastAPI real-time & batch inference server (`:8000`) |
 | `make benchmark` | Run `p50 / p95 / p99` CPU latency & throughput benchmark |
-| `make test` | Run `pytest` (features, diagnostics, FastAPI, headless UI) + synthetic smoke test |
+| `make test` | Run `pytest` (features, diagnostics, FastAPI, drift monitor, headless UI), the synthetic smoke test and the console `node:test` suite |
+| `make test-js` | Console tests only: pure-function unit tests and page wiring checks (needs Node 18+, no npm packages) |
+| `make loadtest` | Concurrent HTTP load test against a running server (`URL=`, `USERS=`, `REQUESTS=`) |
+| `make reference` | Rebuild the serving-time drift reference profile after retraining |
 | `make lint` | Enforce `ruff check`, `ruff format --check`, and `mypy` |
 | `docker compose up --build` | Run containerized FastAPI (`:8000`) + Streamlit (`:8501`) services |
 
@@ -238,7 +257,7 @@ traffic-demand-prediction/
 ├── CONTRIBUTING.md                 # Contribution & testing guide
 ├── .pre-commit-config.yaml         # Automated formatting & large-file guard
 ├── .github/
-│   ├── workflows/ci.yml            # GitHub Actions: ruff + mypy + pytest + smoke test
+│   ├── workflows/ci.yml            # GitHub Actions: ruff + mypy + pytest + node tests + smoke + load test
 │   └── ISSUE_TEMPLATE/
 ├── src/
 │   ├── __init__.py
@@ -248,7 +267,10 @@ traffic-demand-prediction/
 │   ├── inference.py                # Low-latency TrafficDemandPredictor + TreeSHAP engine
 │   ├── export_artifacts.py         # Artifact trainer & diagnostics exporter
 │   ├── api.py                      # Typed FastAPI REST microservice
-│   └── benchmark.py                # p50/p95/p99 latency & throughput benchmark
+│   ├── benchmark.py                # p50/p95/p99 latency & throughput benchmark
+│   ├── loadtest.py                 # Concurrent HTTP load test (stdlib only)
+│   ├── monitoring.py               # Serving-time PSI drift monitor
+│   └── build_reference.py          # Builds app/artifacts/serving_reference.json
 ├── app/
 │   ├── streamlit_app.py            # Live ML + 3D PyDeck + Plotly + TreeSHAP telemetry console
 │   ├── artifacts/                  # Privacy-safe compressed boosters, encoders & diagnostics
@@ -258,6 +280,8 @@ traffic-demand-prediction/
 │   ├── test_diagnostics.py         # Conformal CQR coverage, Moran's I & PSI tests
 │   ├── test_api.py                 # FastAPI TestClient contract & 422 validation tests
 │   ├── test_streamlit_app.py       # Headless Streamlit AppTest What-If interaction test
+│   ├── test_monitoring.py          # PSI maths, bounded window, drift flags, API endpoint
+│   ├── js/                         # Console tests (node:test): lib.test.js, structure.test.js
 │   ├── make_synth_and_check.py     # Isolated end-to-end synthetic training smoke test
 │   └── validate_data.py            # Input CSV schema validator
 ├── notebooks/                      # 01_eda through 07_model_comparison Jupyter notebooks

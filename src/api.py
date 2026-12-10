@@ -25,6 +25,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
 from src.inference import TrafficDemandPredictor, classify_intensity
+from src.monitoring import RequestMonitor, load_reference
 
 _VALID_B32 = set("0123456789bcdefghjkmnpqrstuvwxyz")
 
@@ -33,6 +34,12 @@ _VALID_B32 = set("0123456789bcdefghjkmnpqrstuvwxyz")
 def get_predictor() -> TrafficDemandPredictor:
     """Singleton predictor loaded once per worker process."""
     return TrafficDemandPredictor()
+
+
+@lru_cache(maxsize=1)
+def get_monitor() -> RequestMonitor:
+    """Singleton window of recent requests used for serving-time drift checks."""
+    return RequestMonitor(load_reference())
 
 
 class ShapDriver(BaseModel):
@@ -157,6 +164,15 @@ def get_diagnostics() -> dict[str, Any]:
     return get_predictor().metadata
 
 
+@app.get("/monitoring/drift", tags=["Diagnostics"])
+def serving_drift() -> dict[str, Any]:
+    """PSI of recent requests and predictions against the training distribution.
+
+    Needs at least 50 requests in the window; keeps no identifiers and nothing is persisted.
+    """
+    return get_monitor().report()
+
+
 @app.post("/predict", response_model=DemandPrediction, tags=["Inference"])
 def predict_single(query: DemandQuery) -> DemandPrediction:
     pred = get_predictor()
@@ -172,6 +188,13 @@ def predict_single(query: DemandQuery) -> DemandPrediction:
         temperature=query.temperature,
         day=query.day,
         explain=query.explain,
+    )
+    get_monitor().record(
+        hour=query.hour,
+        temperature=query.temperature,
+        weather=query.weather,
+        road_type=query.road_type,
+        predicted=float(res["predicted_demand"]),
     )
     return DemandPrediction(**res)
 
@@ -206,6 +229,13 @@ def predict_batch(req: BatchDemandRequest) -> BatchDemandResponse:
                 upper_80=round(float(res["upper_80"][i]), 5),
                 intensity=classify_intensity(val),  # type: ignore[arg-type]
             )
+        )
+        get_monitor().record(
+            hour=q.hour,
+            temperature=q.temperature,
+            weather=q.weather,
+            road_type=q.road_type,
+            predicted=val,
         )
     lat_ms = float(res["latency_ms"])
     n = len(req.items)

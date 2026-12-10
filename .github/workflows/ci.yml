@@ -41,3 +41,18 @@ jobs:
 
       - name: End-to-end synthetic training smoke test
         run: python tests/make_synth_and_check.py
+
+      - name: Set up Node for the console tests
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Console unit and structure tests (node:test)
+        run: node --test tests/js/*.test.js
+
+      - name: HTTP load test against a local server
+        run: |
+          uvicorn src.api:app --port 8000 &
+          for i in $(seq 1 30); do curl -fs http://127.0.0.1:8000/health >/dev/null && break; sleep 1; done
+          python src/loadtest.py --url http://127.0.0.1:8000 --users 5 --requests 120 --p95-budget-ms 5000
+          kill %1
