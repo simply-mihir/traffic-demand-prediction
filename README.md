@@ -19,18 +19,21 @@
 
 *End-to-end urban travel-demand forecasting combining a 5-model stacked GBDT ensemble, finite-sample Conformalized Quantile Regression (80% CQR intervals), exact TreeSHAP attributions, Moran's I spatial diagnostics, a FastAPI microservice, and a 3D geospatial telemetry console.*
 
+**[Live web console](https://simply-mihir.github.io/traffic-demand-prediction/)** · **[Streamlit dashboard](https://traffic-demand-prediction-simply-mihir.streamlit.app/)** · **[HuggingFace Space](https://simply-mihir-traffic-demand-prediction.hf.space)** · **[API docs](https://traffic-demand-api-15py.onrender.com/docs)** · **[Demo videos](#demo-videos)**
+
 </div>
 
 ---
 
 ## Contents
 
-Every section is one click away:
-
+- [At a Glance](#at-a-glance)
+  - [What this project demonstrates](#what-this-project-demonstrates)
 - [Overview](#overview)
 - [Project Architecture](#project-architecture)
 - [Quickstart and Commands](#quickstart-and-commands)
 - [Live Demos and Consoles](#live-demos-and-consoles)
+  - [Demo Videos](#demo-videos)
   - [Corridor web console](#corridor-web-console)
   - [FastAPI Service and Benchmarks](#fastapi-service-and-benchmarks)
 - [Geospatial Analysis](#geospatial-analysis)
@@ -47,6 +50,32 @@ Every section is one click away:
 - [Limitations and Next Steps](#limitations-and-next-steps)
 - [Repository Structure](#repository-structure)
 - [License](#license)
+
+---
+
+## At a Glance
+
+| | |
+|---|---|
+| **Problem** | Forecast normalized traffic demand for 1,249 geohash cells on a 15-minute grid, with honest uncertainty and an explanation for every prediction |
+| **Result** | `97.85` competition accuracy from a 5-model stacked ensemble; the production LightGBM scores `R² 0.965` in 5-fold CV and `R² 0.80` on a strict forward holdout (see [Limitations](#limitations-and-next-steps)) |
+| **Uncertainty** | Conformal 80% intervals with `83.8%` measured forward coverage (raw quantiles gave `70.1%`) |
+| **Explainability** | Exact TreeSHAP drivers for every prediction, shown in both front ends |
+| **Serving** | Typed FastAPI service, about `50 ms` per scored cell with SHAP, `0.383 ms/row` in batch, live drift monitor |
+| **Front ends** | A static JavaScript console on GitHub Pages and a Streamlit dashboard with a 3D city map |
+| **Quality** | 39 automated tests (24 `pytest`, 15 `node:test`), `ruff`, `mypy`, CI on every push, an HTTP load test in CI |
+| **Delivery** | GitHub Actions to GitHub Pages and Render, Docker, `make` targets for every workflow |
+
+### What this project demonstrates
+
+| Area | Evidence in this repo |
+|---|---|
+| Machine learning | Leak-free out-of-fold feature engineering, gradient boosting and stacking, conformal prediction, SHAP, ablations, honest validation |
+| Statistics | Moran's $I$ spatial autocorrelation, PSI and Kolmogorov-Smirnov drift tests, calibration and coverage analysis |
+| ML engineering | One feature code path for training and serving, versioned artifacts, typed REST API, latency and load benchmarks, serving-time monitoring |
+| Software engineering | Typed Python, unit and contract tests, a dependency-free JavaScript test suite, pre-commit hooks, small focused modules |
+| Product and UX | Two interfaces for different audiences, skeleton loaders, legends, a what-if simulator, light and dark themes, graceful handling of cold starts |
+| DevOps | Docker, CI/CD with path-filtered deploys, free-tier cost control on Render, status light and retry logic in the client |
 
 ---
 
@@ -143,13 +172,31 @@ make lint && make test
 
 ## Live Demos and Consoles
 
-Explore live model inference interactively — every control runs the fitted `SpatioTemporalFeatureBuilder` + LightGBM point & quantile boosters + exact TreeSHAP attributions in real time:
+| Interface | Link | Notes |
+|---|---|---|
+| Corridor web console | [https://simply-mihir.github.io/traffic-demand-prediction/](https://simply-mihir.github.io/traffic-demand-prediction/) | Static front end on GitHub Pages, calls the hosted API |
+| Streamlit dashboard | [Streamlit Cloud](https://traffic-demand-prediction-simply-mihir.streamlit.app/) · [HuggingFace Spaces](https://simply-mihir-traffic-demand-prediction.hf.space) | Runs the models in process |
+| REST API | [https://traffic-demand-api-15py.onrender.com/docs](https://traffic-demand-api-15py.onrender.com/docs) | Interactive OpenAPI docs; the free instance may need up to a minute to wake |
 
-**[Streamlit Cloud](https://traffic-demand-prediction-simply-mihir.streamlit.app/)** | **[HuggingFace Spaces](https://simply-mihir-traffic-demand-prediction.hf.space)**
+### Demo Videos
+
+**Corridor web console** — pick a cell, scrub the day, change weather, then simulate a road upgrade and watch every cell, the flow and the forecast re-score.
 
 <div align="center">
-<img src="assets/dashboard-demo.gif" alt="Dashboard demo: what-if simulation, city-wide 3D grid, and diagnostics" width="100%"/>
+<img src="assets/demo-console.gif" alt="Corridor web console demo: map, search, time scrubbing, weather, road simulation, charts and theme toggle" width="100%"/>
 </div>
+
+[Watch the full-quality video](assets/demo-console.webm)
+
+**Streamlit dashboard** — what-if simulator with SHAP drivers, the city-wide 3D demand surface, and the model reliability tab.
+
+<div align="center">
+<img src="assets/demo-dashboard.gif" alt="Streamlit dashboard demo: cell forecaster, what-if road and weather override, 3D city grid and reliability tab" width="100%"/>
+</div>
+
+[Watch the full-quality video](assets/demo-dashboard.webm)
+
+Streamlit dashboard tabs:
 
 1. **Cell Forecaster & What-If Simulator** — 96-slot (15-min) Plotly forecast trajectory with 80% CQR uncertainty ribbon, roadway upgrade/weather override delta comparison, and live local **TreeSHAP** attribution chart.
 2. **City-Wide 3D Demand Grid** — Interactive **PyDeck** `ColumnLayer` scoring all **1,249 geohashes** simultaneously for any timestamp and weather scenario, paired with bottleneck corridor rankings.
@@ -174,7 +221,21 @@ Cross-links pick sensible defaults: the Streamlit app links to the local console
 
 ### FastAPI Service and Benchmarks
 
-Launch locally via `make api` (`uvicorn src.api:app --port 8000`) or `docker compose up --build`:
+Launch locally via `make api` (`uvicorn src.api:app --port 8000`) or `docker compose up --build`. Interactive docs are at `/docs`.
+
+| Endpoint | Method | Purpose |
+|---|---|---|
+| `/health` | GET, HEAD | Liveness check and model version |
+| `/predict` | POST | One cell and time slot: demand, 80% interval, congestion tier, optional TreeSHAP drivers |
+| `/predict/batch` | POST | Many rows in one call, vectorized |
+| `/locations/{geohash}/trajectory` | GET | The full 96-slot day for one cell, with interval band |
+| `/city/snapshot` | GET | All 1,249 cells for one slot and scenario, with optional `road_override` what-if |
+| `/diagnostics` | GET | Validation, calibration, Moran's $I$ and drift figures from training |
+| `/monitoring/drift` | GET | PSI of recent live requests against the training distribution |
+| `/config` | GET | Cross-link settings for the front ends |
+
+Example request:
+
 
 ```bash
 curl -X POST http://localhost:8000/predict \
@@ -332,6 +393,13 @@ GitHub Actions runs `ruff`, `ruff format --check`, `mypy` and all of the above o
 
 See [deploy/render/README.md](deploy/render/README.md) for the Render steps.
 
+| Setting | Where | Purpose |
+|---|---|---|
+| `CORS_ORIGINS` | API | Extra origins allowed to call the API |
+| `STREAMLIT_URL` | API | Where the console links the Streamlit dashboard |
+| `WEB_CONSOLE_URL` | Streamlit app | Where the dashboard links the console |
+| `window.CORRIDOR_API` | `web/config.js` | API the static console calls (or open with `?api=`) |
+
 ---
 
 ## Limitations and Next Steps
@@ -395,7 +463,7 @@ traffic-demand-prediction/
 ├── notebooks/                      # 01_eda through 07_model_comparison Jupyter notebooks
 ├── docs/
 │   └── APPROACH.md                 # Deep-dive methodology & engineering architecture
-└── assets/                         # SVG architecture diagrams & matplotlib analysis figures
+└── assets/                         # Diagrams, analysis figures and demo GIFs / videos
 ```
 
 ---
