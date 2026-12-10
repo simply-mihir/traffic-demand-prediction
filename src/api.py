@@ -136,7 +136,8 @@ app.add_middleware(
 )
 
 
-@app.get("/health", response_model=HealthResponse, tags=["System"])
+# HEAD is allowed so uptime monitors (free plans send HEAD) get a 200 with no body.
+@app.api_route("/health", methods=["GET", "HEAD"], response_model=HealthResponse, tags=["System"])
 def health_check() -> HealthResponse:
     pred = get_predictor()
     meta = pred.metadata

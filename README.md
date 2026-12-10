@@ -65,7 +65,7 @@ make app                      # Streamlit dashboard at http://localhost:8501
 
 The console is also published to GitHub Pages at <https://simply-mihir.github.io/traffic-demand-prediction/>. Pages is static, so it needs a hosted API: set `window.CORRIDOR_API` in `web/config.js` (or open the page with `?api=https://your-api-host`) and set `CORS_ORIGINS` on the API if you use a different origin.
 
-The Pages site calls a hosted copy of the API. `render.yaml` deploys it to Render (see `deploy/render/README.md`); set its URL in `web/config.js`. A scheduled workflow (`.github/workflows/keep-warm.yml`) pings `/health` every 5 minutes so the free instance does not sleep; one always-on service fits inside Render's 750 free hours a month.
+The Pages site calls a hosted copy of the API. `render.yaml` deploys it to Render (see `deploy/render/README.md`); set its URL in `web/config.js`. An external uptime monitor pings `/health` every 5 minutes so the free instance does not sleep; one always-on service fits inside Render's 750 free hours a month.
 
 Cross-links default to the local ports above. For hosted deployments set `STREAMLIT_URL` on the API service and `WEB_CONSOLE_URL` on the Streamlit app.
 

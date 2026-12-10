@@ -9,6 +9,12 @@ from src.api import app
 client = TestClient(app)
 
 
+def test_health_answers_head_for_uptime_monitors() -> None:
+    r = client.head("/health")
+    assert r.status_code == 200
+    assert r.content == b""
+
+
 def test_health_and_diagnostics_endpoints() -> None:
     r = client.get("/health")
     assert r.status_code == 200
