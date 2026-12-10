@@ -8,7 +8,7 @@
 [![scikit-learn](https://img.shields.io/badge/scikit--learn-pipeline-F7931E?logo=scikitlearn&logoColor=white)](https://scikit-learn.org/)
 [![LightGBM](https://img.shields.io/badge/LightGBM-CQR%20%2B%20TreeSHAP-9ACD32)](https://lightgbm.readthedocs.io/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-REST%20microservice-009688?logo=fastapi&logoColor=white)](src/api.py)
-[![Pytest](https://img.shields.io/badge/pytest-31%20passing-0A9EDC?logo=pytest&logoColor=white)](tests/)
+[![Pytest](https://img.shields.io/badge/pytest-33%20passing-0A9EDC?logo=pytest&logoColor=white)](tests/)
 [![Console tests](https://img.shields.io/badge/node%3Atest-17%20passing-5FA04E?logo=nodedotjs&logoColor=white)](tests/js/)
 [![CI](https://github.com/simply-mihir/traffic-demand-prediction/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/simply-mihir/traffic-demand-prediction/actions/workflows/ci.yml)
 [![Docker](https://img.shields.io/badge/Docker-Compose%20ready-2496ED?logo=docker&logoColor=white)](docker-compose.yml)
@@ -62,7 +62,7 @@
 | **Explainability** | Exact TreeSHAP drivers for every prediction, shown in both front ends |
 | **Serving** | Typed FastAPI service, about `50 ms` per scored cell with SHAP, `0.363 ms/row` in batch, live drift monitor |
 | **Front ends** | A static JavaScript console on GitHub Pages and a Streamlit dashboard with a 3D city map |
-| **Quality** | 48 automated tests (31 `pytest`, 17 `node:test`), `ruff`, `mypy`, CI on every push, an HTTP load test in CI |
+| **Quality** | 50 automated tests (33 `pytest`, 17 `node:test`), `ruff`, `mypy`, CI on every push, an HTTP load test in CI |
 | **Delivery** | GitHub Actions to GitHub Pages and Render, Docker, `make` targets for every workflow |
 
 ### What this project demonstrates
@@ -263,9 +263,9 @@ The API has no login, so each client address gets a token bucket (`src/ratelimit
 
 | Users | Requests | Throughput | `/predict` p50 / p95 (ms) | `/city/snapshot` p50 / p95 (ms) |
 |---:|---:|---:|---:|---:|
-| 1 | 150 | `16.6` req/s | `48` / `63` | `143` / `167` |
-| 10 | 400 | `25.7` req/s | `479` / `638` | `61` / `879` |
-| 30 | 600 | `43.0` req/s | `875` / `1173` | `375` / `526` |
+| 1 | 150 | `17.7` req/s | `47` / `55` | `119` / `154` |
+| 10 | 400 | `24.2` req/s | `499` / `712` | `76` / `914` |
+| 30 | 600 | `35.6` req/s | `1045` / `1501` | `416` / `933` |
 
 These runs used `RATE_LIMIT_PER_MIN=0`, because a load test from one address would otherwise hit the rate limit below. Scoring is CPU bound, so latency grows with concurrency while throughput saturates on one core; a single idle request stays near 50 ms. The free Render instance has a fraction of a CPU, so expect slower numbers there. CI runs a small version of this test with a p95 budget.
 
@@ -330,7 +330,7 @@ These runs used `RATE_LIMIT_PER_MIN=0`, because a load test from one address wou
 - **Single-command GBDT pipeline** (`src/solution.py`) — Bagged 3-seed × 5-fold ensemble in `log1p` space with validation early stopping and automatic backend cascade (`LightGBM → XGBoost → CatBoost → HistGradientBoosting`).
 - **5-model stacked ensemble (`notebooks/02_stacked_ensemble.ipynb`)** — Out-of-fold predictions from LightGBM, XGBoost, CatBoost, HistGradientBoosting, and ExtraTrees blended by a non-negative Ridge meta-learner (**`97.85`** competition accuracy).
 - **Conformalized Quantile Regression (`ConformalQuantileCalibrator`)** — Calibrates LightGBM `α=0.10` and `α=0.90` quantile regressors on a temporal forward calibration split (`Day 49 00:00–01:00`), achieving **`83.8%` empirical holdout coverage** (`Day 49 01:15–02:00`) vs `70.1%` uncalibrated.
-- **Spatial residual & drift verification** — Global **Moran's $I$** over the `k=6` spatial graph drops from `0.4302` (`z=24.3`) on a non-spatial temporal baseline to `0.1320` (**`-69.3%`** spatial error clustering). Matched night-window **PSI** and **two-sample KS** tests monitor Day 48 → Day 49 regime shifts.
+- **Spatial residual & drift verification** — Global **Moran's $I$** over the `k=6` spatial graph drops from `0.4302` (`z=28.3`) on a non-spatial temporal baseline to `0.1320` (**`-69.3%`** spatial error clustering). Matched night-window **PSI** and **two-sample KS** tests monitor Day 48 → Day 49 regime shifts.
 
 ---
 
@@ -342,7 +342,7 @@ These runs used `RATE_LIMIT_PER_MIN=0`, because a load test from one address wou
 
 | Approach | Validation / Metric | Score |
 |----------|---------------------|:-----:|
-| Persistence baseline | Copy reference-day slot | ~80.0 |
+| Persistence baseline (`src/baseline.py`) | Copy the same slot from Day 48, forward holdout (`Day 49 01:15–02:00`) | `R² = 0.6326` (`63.26`) |
 | Production LightGBM + CQR (`src/export_artifacts.py`) | Temporal forward holdout (`Day 48 → Day 49`) | `R² = 0.8009` (`MAE = 0.0347`) |
 | Production LightGBM (`src/solution.py`) | 5-fold leak-free OOF | `R² = 0.9654` (`96.54`) |
 | **5-Model Ridge Stacked Ensemble** (`02_stacked_ensemble.ipynb`) | **Competition Leaderboard (`100 × R²`)** | **97.85** |
@@ -377,7 +377,7 @@ See [docs/APPROACH.md](docs/APPROACH.md) for the complete mathematical write-up,
 
 | Suite | Count | What it checks |
 |---|---:|---|
-| `pytest` | 31 | Zero-leakage features and train-serve parity, CQR coverage, Moran's $I$ and PSI maths, API contract and validation, serving drift monitor, rate limiting and batch cap, headless Streamlit what-if |
+| `pytest` | 33 | Zero-leakage features and train-serve parity, CQR coverage, Moran's $I$ and PSI maths, API contract and validation, serving drift monitor, rate limiting and batch cap, headless Streamlit what-if |
 | `node:test` (`tests/js/`) | 17 | Console logic (colour scale, congestion tiers, quantiles, shareable links, impact maths) and page wiring (ids exist and are unique, scripts load in order) |
 | Synthetic smoke test | 1 | Trains end to end on generated data and validates the submission file |
 | HTTP load test | CI gate | Starts the API and checks error rate and a p95 budget |
@@ -446,6 +446,7 @@ traffic-demand-prediction/
 │   ├── export_artifacts.py         # Artifact trainer & diagnostics exporter
 │   ├── api.py                      # Typed FastAPI REST microservice
 │   ├── benchmark.py                # p50/p95/p99 latency & throughput benchmark
+│   ├── baseline.py                 # Persistence baseline for the forward holdout
 │   ├── loadtest.py                 # Concurrent HTTP load test (stdlib only)
 │   ├── monitoring.py               # Serving-time PSI drift monitor
 │   ├── ratelimit.py                # Per-client token-bucket rate limiter
@@ -464,6 +465,7 @@ traffic-demand-prediction/
 │   ├── test_streamlit_app.py       # Headless Streamlit AppTest What-If interaction test
 │   ├── test_monitoring.py          # PSI maths, bounded window, drift flags, API endpoint
 │   ├── conftest.py                 # Resets the rate limiter between tests
+│   ├── test_baseline.py            # Persistence baseline maths
 │   ├── test_ratelimit.py           # Token bucket, 429 + Retry-After, batch cap
 │   ├── js/                         # Console tests (node:test): lib.test.js, structure.test.js
 │   ├── make_synth_and_check.py     # Isolated end-to-end synthetic training smoke test
