@@ -167,7 +167,6 @@
     syncSegments();
     $("temp").value = state.temp;
     $("temp-out").textContent = `${state.temp.toFixed(1)} °C`;
-    $("road").value = state.road;
   }
 
   /* ---------- scenario controls ---------- */
@@ -182,13 +181,10 @@
       $("temp-out").textContent = `${state.temp.toFixed(1)} °C`;
       scheduleRefresh();
     });
-    $("road").addEventListener("change", (e) => {
-      state.road = e.target.value;
-      scheduleRefresh();
-    });
     for (const [id, key, num] of [
       ["seg-minute", "minute", true],
       ["seg-weather", "weather", false],
+      ["seg-road", "road", false],
     ]) {
       $(id).addEventListener("click", (e) => {
         const b = e.target.closest("button[data-v]");
@@ -198,25 +194,144 @@
         scheduleRefresh();
       });
     }
-    $("gh-input").addEventListener("focus", (e) => e.target.select());
-    $("gh-input").addEventListener("change", (e) => {
-      const v = e.target.value.trim().toLowerCase();
-      if (state.byGh.has(v)) {
-        selectCell(v);
-      } else {
-        $("gh-help").textContent = "That cell is not in the catalogue. Pick one from the list.";
-        $("gh-help").classList.add("is-error");
-      }
-    });
+    wireCellPicker();
     $("retry").addEventListener("click", () => boot());
     window.addEventListener("resize", debounce(() => {
       renderFlow(false);
       renderCurve();
     }, 120));
   }
+  /* ---------- geohash picker: searchable list, prev / next / random ---------- */
+  function wireCellPicker() {
+    const input = $("gh-input");
+    const list = $("gh-list");
+    let active = -1;
+    let shown = [];
+    const label = (c) => `${c.road}, C${String(c.cluster).padStart(2, "0")}`;
+    const close = () => {
+      list.hidden = true;
+      input.setAttribute("aria-expanded", "false");
+      active = -1;
+    };
+    const mark = () => {
+      [...list.children].forEach((li, i) => li.classList.toggle("is-active", i === active));
+      const el = list.children[active];
+      if (el) el.scrollIntoView({ block: "nearest" });
+    };
+    const open = (q) => {
+      const t = q.trim().toLowerCase();
+      shown = state.cells
+        .filter((c) => !t || c.geohash.startsWith(t) || c.geohash.includes(t) || c.road.toLowerCase().startsWith(t))
+        .slice(0, 40);
+      list.innerHTML = shown.length
+        ? shown
+            .map((c, i) => `<li role="option" data-i="${i}"><span class="mono">${c.geohash}</span><span>${label(c)}</span></li>`)
+            .join("")
+        : `<li class="empty">No cell matches that search</li>`;
+      list.hidden = false;
+      input.setAttribute("aria-expanded", "true");
+      active = shown.length ? 0 : -1;
+      mark();
+    };
+    const choose = (gh) => {
+      close();
+      input.blur();
+      if (gh !== state.gh) selectCell(gh);
+      else input.value = gh;
+    };
+    const step = (d) => {
+      if (!state.cells.length) return;
+      const i = state.cells.findIndex((c) => c.geohash === state.gh);
+      choose(state.cells[(i + d + state.cells.length) % state.cells.length].geohash);
+    };
+    input.addEventListener("focus", () => {
+      input.select();
+      open("");
+    });
+    input.addEventListener("input", () => open(input.value));
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        if (list.hidden) open(input.value);
+        active = Math.max(0, Math.min(shown.length - 1, active + (e.key === "ArrowDown" ? 1 : -1)));
+        mark();
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        const typed = input.value.trim().toLowerCase();
+        if (state.byGh.has(typed)) choose(typed);
+        else if (shown[active]) choose(shown[active].geohash);
+        else {
+          $("gh-help").textContent = "That cell is not in the catalogue. Pick one from the list.";
+          $("gh-help").classList.add("is-error");
+        }
+      } else if (e.key === "Escape") {
+        input.value = state.gh || "";
+        close();
+      }
+    });
+    list.addEventListener("mousedown", (e) => {
+      const li = e.target.closest("li[data-i]");
+      if (!li) return;
+      e.preventDefault();
+      choose(shown[+li.dataset.i].geohash);
+    });
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest(".combo") && !list.hidden) {
+        input.value = state.gh || "";
+        close();
+      }
+    });
+    $("cell-prev").addEventListener("click", () => step(-1));
+    $("cell-next").addEventListener("click", () => step(1));
+    $("cell-random").addEventListener("click", () => {
+      if (state.cells.length) choose(state.cells[Math.floor(Math.random() * state.cells.length)].geohash);
+    });
+  }
+
+  /* ---------- scroll: reveal tiles as they enter, plus a progress line ---------- */
+  function wireScroll() {
+    const targets = [...document.querySelectorAll(".tile, .scenario-bar")];
+    targets.forEach((el, i) => el.style.setProperty("--d", `${(i % 3) * 70}ms`));
+    if (!("IntersectionObserver" in window)) {
+      targets.forEach((el) => el.classList.add("in"));
+    } else {
+      const io = new IntersectionObserver(
+        (entries) => {
+          for (const en of entries) {
+            if (en.isIntersecting) {
+              en.target.classList.add("in");
+              io.unobserve(en.target);
+            }
+          }
+        },
+        { threshold: 0.08, rootMargin: "0px 0px -6% 0px" }
+      );
+      targets.forEach((el) => io.observe(el));
+    }
+    const bar = $("scroll-progress");
+    let ticking = false;
+    const update = () => {
+      const max = document.documentElement.scrollHeight - window.innerHeight;
+      bar.style.transform = `scaleX(${max > 0 ? Math.min(1, window.scrollY / max) : 0})`;
+      ticking = false;
+    };
+    window.addEventListener(
+      "scroll",
+      () => {
+        if (!ticking) {
+          ticking = true;
+          requestAnimationFrame(update);
+        }
+      },
+      { passive: true }
+    );
+    update();
+  }
+
   function syncSegments() {
     for (const b of $("seg-minute").children) b.setAttribute("aria-checked", String(+b.dataset.v === state.minute));
     for (const b of $("seg-weather").children) b.setAttribute("aria-checked", String(b.dataset.v === state.weather));
+    for (const b of $("seg-road").children) b.setAttribute("aria-checked", String(b.dataset.v === state.road));
     $("hour").value = state.hour;
     $("hour-out").textContent = String(state.hour).padStart(2, "0");
   }
@@ -618,10 +733,6 @@
       renderReliability(meta);
 
       await loadSnapshot();
-      const list = $("gh-list");
-      list.innerHTML = state.cells
-        .map((c) => `<option value="${c.geohash}">${c.road}, C${String(c.cluster).padStart(2, "0")}</option>`)
-        .join("");
       if (!state.gh && state.hashGh && state.byGh.has(state.hashGh)) state.gh = state.hashGh;
       if (!state.gh) {
         const streets = state.cells.filter((c) => c.road === "Street").sort((a, b) => b.hist - a.hist);
@@ -646,6 +757,7 @@
   applyThemeIcon();
   readRamp();
   wireControls();
+  wireScroll();
   wireMap();
   wireCurve();
   syncSegments();
