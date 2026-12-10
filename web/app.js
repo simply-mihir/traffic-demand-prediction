@@ -64,6 +64,32 @@
     const c = ramp.lo.map((a, i) => Math.round(a + (ramp.hi[i] - a) * k));
     return `rgb(${c[0]},${c[1]},${c[2]})`;
   };
+  // Same cut points as the API's congestion levels; the map colour scale tops out at 0.5.
+  const TIERS = [
+    { key: "low", label: "Low", range: "under 0.05", mid: 0.025 },
+    { key: "moderate", label: "Moderate", range: "0.05 to 0.15", mid: 0.1 },
+    { key: "high", label: "High", range: "0.15 to 0.35", mid: 0.25 },
+    { key: "severe", label: "Severe", range: "0.35 and above", mid: 0.42 },
+  ];
+  function paintLegends() {
+    const stops = Array.from({ length: 11 }, (_, i) => `${rampColor(i / 10)} ${i * 10}%`).join(", ");
+    $("scale-bar").style.background = `linear-gradient(90deg, ${stops})`;
+    const active = state.pred ? state.pred.intensity : "";
+    $("tier-legend").innerHTML = TIERS.map(
+      (t) =>
+        `<span class="tier-chip${t.key === active ? " is-active" : ""}"><i style="background:${rampColor(t.mid / 0.5)}"></i><b>${t.label}</b> ${t.range}</span>`
+    ).join("");
+  }
+  function paintCompare() {
+    const c = state.byGh.get(state.gh);
+    if (!c || !state.cells.length) return;
+    const preds = state.cells.map((x) => x.pred);
+    const mean = preds.reduce((a, b) => a + b, 0) / preds.length;
+    const below = preds.filter((v) => v < c.pred).length;
+    $("cmp-cell").textContent = fmt(c.pred);
+    $("cmp-mean").textContent = fmt(mean);
+    $("cmp-pct").textContent = `${Math.round((below / preds.length) * 100)}% of cells`;
+  }
   const tween = (el, to, dp) => {
     const from = parseFloat(el.dataset.v || "0") || 0;
     el.dataset.v = String(to);
@@ -714,6 +740,8 @@
       ringEl.setAttribute("stroke", css("--text"));
       ringEl.style.display = "";
     }
+    paintLegends();
+    paintCompare();
     const c = state.byGh.get(state.gh);
     $("map-caption").textContent = c
       ? `Selected ${c.geohash}: ${fmt(c.pred)} at ${$("slot-big").textContent}${state.road ? `, every cell scored as ${state.road}` : ""}`
@@ -838,6 +866,7 @@
     }
     tween($("pred-val"), p.predicted_demand, 4);
     $("pred-tier").textContent = `${p.intensity} congestion`;
+    paintLegends();
     const c = state.byGh.get(state.gh);
     $("pred-ci").textContent = `[${fmt(p.lower_80, 3)}, ${fmt(p.upper_80, 3)}]`;
     $("pred-road").textContent = state.road || (c ? c.road : "-");

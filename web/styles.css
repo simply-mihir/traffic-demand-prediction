@@ -284,6 +284,41 @@ body.is-simulating .tile-flow, body.is-simulating .tile-map { box-shadow: 9px 9p
 .legend { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); }
 .ramp { width: 70px; height: 6px; border-radius: 999px; background: linear-gradient(90deg, var(--ramp-lo), var(--ramp-hi)); }
 .map-caption { margin: 10px 0 0; }
+
+/* Legends and comparison */
+.map-compare { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; padding: 10px 12px; border-radius: var(--r-input); background: var(--panel); box-shadow: var(--neu-in); }
+.map-compare > div { display: grid; gap: 1px; min-width: 0; }
+.map-compare strong { font-size: 16px; font-weight: 500; }
+.map-legend { display: grid; gap: 10px; margin-top: 14px; }
+.legend-title { font-size: 12px; font-weight: 500; }
+.scale { position: relative; display: grid; gap: 4px; }
+.scale-bar { height: 10px; border-radius: 999px; background: linear-gradient(90deg, var(--ramp-lo), var(--ramp-hi)); box-shadow: inset 1px 1px 3px var(--neu-lo); }
+.scale-ticks { position: relative; height: 14px; font: 10px/14px var(--mono); color: var(--muted); }
+.scale-ticks span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.scale-ticks span:first-child { transform: none; }
+.scale-ticks span:last-child { transform: translateX(-100%); }
+.scale-tiers { display: flex; font-size: 11px; color: var(--text); }
+.scale-tiers span { text-align: center; border-left: 1px solid var(--line-strong); padding: 0 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scale-tiers span:first-child { border-left: 0; }
+.legend-notes { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+.legend-notes li { display: flex; align-items: center; gap: 8px; }
+.chart-legend { margin: 10px 0 0; font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.legend-row { gap: 6px 18px; margin: 12px 0 2px; }
+.legend-row > span { display: inline-flex; align-items: center; gap: 7px; }
+.key { display: inline-block; flex: none; }
+.key-dot { width: 9px; height: 9px; border-radius: 999px; background: var(--ramp-hi); }
+.key-ring { width: 11px; height: 11px; border-radius: 999px; border: 2px solid var(--text); }
+.key-faded { width: 9px; height: 9px; border-radius: 999px; background: var(--ramp-hi); opacity: 0.2; }
+.key-band { width: 16px; height: 9px; border-radius: 3px; background: var(--accent); opacity: 0.35; }
+.key-line { width: 18px; height: 0; border-top: 2.5px solid var(--accent); border-radius: 2px; }
+.key-marker { width: 0; height: 12px; border-left: 2px dashed var(--muted); }
+.key-up { width: 16px; height: 8px; border-radius: 999px; background: var(--accent); }
+.key-down { width: 16px; height: 8px; border-radius: 999px; background: var(--neg); }
+.tier-legend { display: grid; gap: 5px; margin: 2px 0 12px; font-size: 12px; }
+.tier-chip { display: flex; align-items: center; gap: 8px; padding: 4px 12px; white-space: nowrap; border-radius: 999px; color: var(--muted); border: 1px solid var(--line); }
+.tier-chip i { width: 9px; height: 9px; border-radius: 999px; flex: none; }
+.tier-chip b { font-weight: 500; color: var(--text); margin-right: auto; }
+.tier-chip.is-active { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
 .tooltip {
   position: absolute; z-index: 5; pointer-events: none; padding: 8px 10px; border-radius: 10px;
   background: var(--bg); border: 1px solid var(--line-strong); font-size: 12px; white-space: nowrap;

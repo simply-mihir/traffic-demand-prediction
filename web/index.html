@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css" />
-  <link rel="stylesheet" href="styles.css?v=11" />
+  <link rel="stylesheet" href="styles.css?v=14" />
   <script>
     document.documentElement.classList.add("js");
     (function () {
@@ -93,6 +93,7 @@
           <svg class="flow-svg" id="flow-svg" aria-hidden="true"></svg>
           <ul class="ports" id="ports"></ul>
         </div>
+        <p class="chart-legend"><i class="key key-band"></i>Band thickness is that road type's share of total city demand. Use the switches to include or exclude a road type.</p>
         <div class="flow-foot">
           <div>
             <div class="stat-big mono" id="slot-big">08:30</div>
@@ -113,7 +114,6 @@
       <section class="tile tile-map" aria-labelledby="map-title">
         <div class="tile-head tight">
           <h2 class="label" id="map-title">CELL MAP</h2>
-          <div class="legend" aria-hidden="true"><span>low</span><i class="ramp"></i><span>high</span></div>
         </div>
         <div class="map-wrap">
           <svg id="map" role="img" aria-label="Scatter map of all geohash cells coloured by predicted demand. Select a cell to inspect it."></svg>
@@ -127,6 +127,28 @@
           <div class="map-hint" aria-hidden="true">Ctrl + scroll to zoom, drag to pan</div>
         </div>
         <p class="caption map-caption" id="map-caption">Select any cell to forecast it.</p>
+        <div class="map-compare" id="map-compare" aria-label="Selected cell compared with the whole city">
+          <div><span class="caption">This cell</span><strong class="mono" id="cmp-cell">-</strong></div>
+          <div><span class="caption">City mean</span><strong class="mono" id="cmp-mean">-</strong></div>
+          <div><span class="caption">Higher than</span><strong class="mono" id="cmp-pct">-</strong></div>
+        </div>
+        <div class="map-legend" aria-label="How to read the map colours">
+          <div class="legend-title">Colour = predicted demand, 0 to 1 scale</div>
+          <div class="scale">
+            <div class="scale-bar" id="scale-bar"></div>
+            <div class="scale-ticks" aria-hidden="true">
+              <span style="left:0%">0</span><span style="left:10%">0.05</span><span style="left:30%">0.15</span><span style="left:70%">0.35</span><span style="left:100%">0.5+</span>
+            </div>
+            <div class="scale-tiers" aria-hidden="true">
+              <span style="width:10%">Low</span><span style="width:20%">Moderate</span><span style="width:40%">High</span><span style="width:30%">Severe</span>
+            </div>
+          </div>
+          <ul class="legend-notes">
+            <li><i class="key key-dot"></i>One dot is one geohash cell, placed at its real location.</li>
+            <li><i class="key key-ring"></i>The ring marks the selected cell.</li>
+            <li><i class="key key-faded"></i>Faded dots are road types switched off in Demand Flow.</li>
+          </ul>
+        </div>
       </section>
 
       <!-- Scenario -->
@@ -170,6 +192,11 @@
           <svg id="curve" role="img" aria-label="Forecast demand across 96 fifteen minute slots with an 80 percent interval band"></svg>
           <div class="tooltip" id="curve-tip" hidden></div>
         </div>
+        <div class="chart-legend legend-row" aria-label="How to read the forecast chart">
+          <span><i class="key key-line"></i>Predicted demand</span>
+          <span><i class="key key-band"></i>80% interval: the range the true value should fall in 4 times out of 5</span>
+          <span><i class="key key-marker"></i>Selected time slot</span>
+        </div>
         <div class="curve-foot">
           <div><span class="caption">Peak</span><strong class="mono" id="peak">-</strong></div>
           <div><span class="caption">Trough</span><strong class="mono" id="trough">-</strong></div>
@@ -188,6 +215,7 @@
             <span class="tier" id="pred-tier">-</span>
           </div>
         </div>
+        <div class="tier-legend" id="tier-legend" aria-label="Congestion levels"></div>
         <dl class="kv">
           <div><dt>80% interval</dt><dd class="mono" id="pred-ci">-</dd></div>
           <div><dt>Road</dt><dd id="pred-road">-</dd></div>
@@ -202,6 +230,11 @@
         <div class="tile-head tight">
           <h2 class="label" id="drv-title">WHAT MOVES THIS FORECAST</h2>
           <div class="caption" id="drv-sub">Exact TreeSHAP attributions</div>
+        </div>
+        <div class="chart-legend legend-row" aria-label="How to read the driver bars">
+          <span><i class="key key-up"></i>Pushes demand up from the city base</span>
+          <span><i class="key key-down"></i>Pushes demand down</span>
+          <span>Longer bar means a bigger effect</span>
         </div>
         <ul class="drivers" id="drivers"></ul>
       </section>
@@ -222,6 +255,6 @@
     </footer>
   </div>
   <script src="config.js"></script>
-  <script src="app.js?v=15" defer></script>
+  <script src="app.js?v=16" defer></script>
 </body>
 </html>
