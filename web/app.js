@@ -6,7 +6,9 @@
   // (the FastAPI service serves this folder at /console/). On GitHub Pages there is
   // no same-origin API, so a hosted API URL must be configured.
   const fromQuery = new URLSearchParams(window.location.search).get("api");
-  const configured = (fromQuery || window.CORRIDOR_API || "").replace(/\/$/, "");
+  // When the FastAPI service itself serves this page (/console/), it is the API: ignore config.js.
+  const servedByApi = window.location.pathname.includes("/console/");
+  const configured = (fromQuery || (servedByApi ? "" : window.CORRIDOR_API) || "").replace(/\/$/, "");
   const onStaticHost = window.location.hostname.endsWith("github.io");
   const API = configured || new URL("../", window.location.href).pathname.replace(/\/$/, "");
   const NO_API = !configured && onStaticHost;
@@ -86,11 +88,31 @@
     return s[lo] + (s[Math.min(lo + 1, s.length - 1)] - s[lo]) * (i - lo);
   };
 
-  async function api(path) {
-    const res = await fetch(API + path);
-    if (!res.ok) throw new Error(`${res.status} ${res.statusText} for ${path}`);
-    return res.json();
+  // Free hosting sleeps when idle, so the first request can fail or time out while the
+  // container boots. Retry transient failures and tell the user why it is slow.
+  const TRANSIENT = new Set([408, 425, 429, 500, 502, 503, 504]);
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  async function request(path, init) {
+    const MAX_TRIES = 9;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const res = await fetch(API + path, init);
+        if (res.ok) {
+          if (attempt > 1) clearError();
+          return res.json();
+        }
+        if (!TRANSIENT.has(res.status) || attempt === MAX_TRIES) {
+          throw new Error(`${res.status} ${res.statusText} for ${path}`);
+        }
+      } catch (err) {
+        const network = err instanceof TypeError;
+        if (!network || attempt === MAX_TRIES) throw err;
+      }
+      showError("The API is waking up (free hosting sleeps when idle). Retrying, this can take up to a minute.");
+      await sleep(Math.min(3000 * attempt, 9000));
+    }
   }
+  const api = (path) => request(path);
   const showError = (msg) => {
     $("error-text").textContent = msg;
     $("error-banner").hidden = false;
@@ -115,6 +137,38 @@
     renderCurve();
     renderGauge();
   });
+
+  /* ---------- shareable URL state (#gh=...&t=08:30&w=Sunny&temp=24&road=) ---------- */
+  function writeHash() {
+    if (!state.gh) return;
+    const p = new URLSearchParams({
+      gh: state.gh,
+      t: `${String(state.hour).padStart(2, "0")}:${String(state.minute).padStart(2, "0")}`,
+      w: state.weather,
+      temp: String(state.temp),
+    });
+    if (state.road) p.set("road", state.road);
+    history.replaceState(null, "", `#${p}`);
+  }
+  function readHash() {
+    const p = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+    const t = /^(\d{1,2}):(\d{2})$/.exec(p.get("t") || "");
+    if (t && +t[1] <= 23 && [0, 15, 30, 45].includes(+t[2])) {
+      state.hour = +t[1];
+      state.minute = +t[2];
+    }
+    if (["Sunny", "Foggy", "Rainy", "Snowy"].includes(p.get("w"))) state.weather = p.get("w");
+    const temp = parseFloat(p.get("temp"));
+    if (Number.isFinite(temp) && temp >= -5 && temp <= 45) state.temp = temp;
+    if (ROADS.includes(p.get("road"))) state.road = p.get("road");
+    state.hashGh = (p.get("gh") || "").toLowerCase();
+  }
+  function syncControlsFromState() {
+    syncSegments();
+    $("temp").value = state.temp;
+    $("temp-out").textContent = `${state.temp.toFixed(1)} °C`;
+    $("road").value = state.road;
+  }
 
   /* ---------- scenario controls ---------- */
   function wireControls() {
@@ -201,13 +255,11 @@
       temperature: state.temp,
       explain: true,
     };
-    const res = await fetch(API + "/predict", {
+    const data = await request("/predict", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
-    if (!res.ok) throw new Error(`predict failed: ${res.status}`);
-    const data = await res.json();
     if (id === state.seq.pred) state.pred = data;
   }
 
@@ -250,6 +302,7 @@
 
   /* ---------- render: all ---------- */
   function renderAll() {
+    writeHash();
     $("slot-big").textContent = `${String(state.hour).padStart(2, "0")}:${String(state.minute).padStart(2, "0")}`;
     renderFlow(state.firstFlow);
     state.firstFlow = false;
@@ -555,6 +608,8 @@
       );
       return;
     }
+    readHash();
+    syncControlsFromState();
     document.body.classList.add("is-loading");
     try {
       const [cfg, meta] = await Promise.all([api("/config"), api("/diagnostics")]);
@@ -568,6 +623,7 @@
       list.innerHTML = state.cells
         .map((c) => `<option value="${c.geohash}">${c.road}, C${String(c.cluster).padStart(2, "0")}</option>`)
         .join("");
+      if (!state.gh && state.hashGh && state.byGh.has(state.hashGh)) state.gh = state.hashGh;
       if (!state.gh) {
         const streets = state.cells.filter((c) => c.road === "Street").sort((a, b) => b.hist - a.hist);
         state.gh = (streets[0] || state.cells[0]).geohash;

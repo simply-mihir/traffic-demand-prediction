@@ -7,6 +7,8 @@ services:
     dockerfilePath: ./deploy/render/Dockerfile
     dockerContext: .
     plan: free
+    # Deploys come from .github/workflows/render-deploy.yml (backend paths only).
+    autoDeployTrigger: "off"
     healthCheckPath: /health
     envVars:
       - key: PORT
