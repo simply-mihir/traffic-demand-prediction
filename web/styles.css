@@ -270,9 +270,35 @@ input[type="range"] { width: 100%; accent-color: var(--accent); height: 22px; ma
 
 .foot { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-top: 22px; padding: 14px 6px 0; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
 
-/* Loading skeleton */
+/* Loading skeleton: refreshes only dim values, the first load shows shaped placeholders */
 .is-loading .mono, .is-loading .display { animation: pulse 1.2s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: 0.45; } }
+
+.is-booting { --sk-a: var(--panel-2); --sk-b: var(--line-strong); }
+@keyframes sk-shimmer { to { background-position: -200% 0; } }
+.is-booting .sk-text,
+.is-booting #flow-mean, .is-booting #slot-big, .is-booting #p95, .is-booting #hot-count,
+.is-booting #pred-val, .is-booting #pred-tier, .is-booting #peak, .is-booting #trough, .is-booting #daymean,
+.is-booting #pred-ci, .is-booting #pred-road, .is-booting #pred-cluster, .is-booting #pred-coord, .is-booting #pred-lat,
+.is-booting #curve-cell, .is-booting #flow-meta, .is-booting #map-caption, .is-booting #gh-help {
+  color: transparent !important; animation: none !important; border-radius: 6px;
+  background: linear-gradient(90deg, var(--sk-a) 25%, var(--sk-b) 50%, var(--sk-a) 75%) 0 0 / 200% 100%;
+  animation: sk-shimmer 1.4s linear infinite !important; user-select: none;
+}
+.is-booting #flow-title { opacity: 0.55; animation: none; }
+/* Chart and list areas are empty until data arrives: draw their shapes with pseudo elements */
+.is-booting .flow::after, .is-booting .map-wrap::after, .is-booting .curve-wrap::after, .is-booting .gauge-wrap::after {
+  content: ""; position: absolute; inset: 0; border-radius: var(--r-input); pointer-events: none;
+  background: linear-gradient(90deg, var(--sk-a) 25%, var(--sk-b) 50%, var(--sk-a) 75%) 0 0 / 200% 100%;
+  animation: sk-shimmer 1.6s linear infinite; opacity: 0.55;
+}
+.is-booting .gauge-wrap::after { inset: 6px 14% 0; border-radius: 999px 999px 0 0; }
+.is-booting .ports:empty::before, .is-booting .drivers:empty::before, .is-booting .rel-grid:empty::before {
+  content: ""; display: block; height: 120px; border-radius: var(--r-input);
+  background: linear-gradient(90deg, var(--sk-a) 25%, var(--sk-b) 50%, var(--sk-a) 75%) 0 0 / 200% 100%;
+  animation: sk-shimmer 1.6s linear infinite; opacity: 0.55;
+}
+.is-booting .rel-grid:empty::before { grid-column: 1 / -1; }
 
 /* Entrance */
 @media (prefers-reduced-motion: no-preference) {

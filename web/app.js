@@ -610,7 +610,7 @@
     }
     readHash();
     syncControlsFromState();
-    document.body.classList.add("is-loading");
+    document.body.classList.add("is-loading", "is-booting");
     try {
       const [cfg, meta] = await Promise.all([api("/config"), api("/diagnostics")]);
       for (const id of ["link-streamlit", "link-streamlit-2"]) $(id).href = cfg.streamlit_url;
@@ -636,7 +636,7 @@
     } catch (err) {
       showError(`Could not reach the forecast API. ${err.message}`);
     } finally {
-      document.body.classList.remove("is-loading");
+      document.body.classList.remove("is-loading", "is-booting");
     }
   }
   function selectCellSilently() {
