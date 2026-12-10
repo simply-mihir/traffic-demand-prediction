@@ -8,16 +8,45 @@
 [![scikit-learn](https://img.shields.io/badge/scikit--learn-pipeline-F7931E?logo=scikitlearn&logoColor=white)](https://scikit-learn.org/)
 [![LightGBM](https://img.shields.io/badge/LightGBM-CQR%20%2B%20TreeSHAP-9ACD32)](https://lightgbm.readthedocs.io/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-REST%20microservice-009688?logo=fastapi&logoColor=white)](src/api.py)
-[![Pytest](https://img.shields.io/badge/pytest-15%20passing-0A9EDC?logo=pytest&logoColor=white)](tests/)
+[![Pytest](https://img.shields.io/badge/pytest-24%20passing-0A9EDC?logo=pytest&logoColor=white)](tests/)
+[![Console tests](https://img.shields.io/badge/node%3Atest-15%20passing-5FA04E?logo=nodedotjs&logoColor=white)](tests/js/)
 [![CI](https://github.com/simply-mihir/traffic-demand-prediction/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/simply-mihir/traffic-demand-prediction/actions/workflows/ci.yml)
 [![Docker](https://img.shields.io/badge/Docker-Compose%20ready-2496ED?logo=docker&logoColor=white)](docker-compose.yml)
 [![Demo](https://img.shields.io/badge/Live_Demo-Streamlit-FF4B4B?logo=streamlit&logoColor=white)](https://traffic-demand-prediction-simply-mihir.streamlit.app/)
 [![Demo](https://img.shields.io/badge/Live_Demo-HuggingFace_Spaces-FFD21E?logo=huggingface&logoColor=black)](https://simply-mihir-traffic-demand-prediction.hf.space)
+[![Console](https://img.shields.io/badge/Live_Console-GitHub_Pages-181717?logo=github&logoColor=white)](https://simply-mihir.github.io/traffic-demand-prediction/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 *End-to-end urban travel-demand forecasting combining a 5-model stacked GBDT ensemble, finite-sample Conformalized Quantile Regression (80% CQR intervals), exact TreeSHAP attributions, Moran's I spatial diagnostics, a FastAPI microservice, and a 3D geospatial telemetry console.*
 
 </div>
+
+---
+
+## Contents
+
+Every section is one click away:
+
+- [Overview](#overview)
+- [Project Architecture](#project-architecture)
+- [Quickstart and Commands](#quickstart-and-commands)
+- [Live Demos and Consoles](#live-demos-and-consoles)
+  - [Corridor web console](#corridor-web-console)
+  - [FastAPI Service and Benchmarks](#fastapi-service-and-benchmarks)
+- [Geospatial Analysis](#geospatial-analysis)
+- [Dataset](#dataset)
+- [Methodology and Statistical Rigor](#methodology-and-statistical-rigor)
+  - [Feature Engineering](#feature-engineering)
+  - [Models, Uncertainty and Spatial Diagnostics](#models-uncertainty-and-spatial-diagnostics)
+- [Results](#results)
+  - [Feature ablation](#feature-ablation)
+  - [Model comparison & error diversity](#model-comparison--error-diversity)
+  - [Error analysis](#error-analysis)
+- [Testing and CI](#testing-and-ci)
+- [Deployment](#deployment)
+- [Limitations and Next Steps](#limitations-and-next-steps)
+- [Repository Structure](#repository-structure)
+- [License](#license)
 
 ---
 
@@ -40,7 +69,79 @@ Key engineering and data-science pillars:
 
 ---
 
-## Live Telemetry Console & REST API
+## Project Architecture
+
+Training runs offline and writes small, privacy-safe artifacts; everything the user sees is served from those artifacts by one FastAPI service.
+
+```mermaid
+flowchart LR
+    subgraph OFFLINE["Offline: train and export"]
+        D[("data/train.csv<br/>77,299 rows")] --> FB["SpatioTemporalFeatureBuilder<br/>42 features, zero leakage"]
+        FB --> M["LightGBM point + q10 / q90<br/>CQR calibration"]
+        M --> X["TreeSHAP + diagnostics<br/>Moran's I, PSI / KS"]
+        X --> A[("app/artifacts/<br/>boosters, encoders, JSON")]
+        D --> R[("serving_reference.json<br/>drift baseline")]
+    end
+    subgraph SERVE["Serving"]
+        A --> P["TrafficDemandPredictor<br/>src/inference.py"]
+        R --> MON["RequestMonitor<br/>PSI on live traffic"]
+        P --> API["FastAPI<br/>src/api.py"]
+        MON --> API
+    end
+    API -->|"/predict, /city/snapshot,<br/>/diagnostics, /monitoring/drift"| WEB["Corridor web console<br/>GitHub Pages"]
+    A --> ST["Streamlit dashboard<br/>PyDeck + Plotly"]
+    API -.->|"cross links"| ST
+```
+
+| Layer | Where | Responsibility |
+|---|---|---|
+| Features | `src/feature_engineering.py` | Out-of-fold target encodings, geo clusters, neighbour spillover; identical code path for batch training and single-row serving |
+| Models | `src/solution.py`, `src/export_artifacts.py` | Bagged GBDT, 5-model stack, LightGBM quantiles with conformal calibration |
+| Diagnostics | `src/diagnostics.py`, `src/monitoring.py` | Moran's $I$, PSI / KS drift offline, and PSI on live requests |
+| Inference | `src/inference.py`, `src/api.py` | Low-latency predictor, exact TreeSHAP, typed REST endpoints |
+| Front ends | `web/`, `app/streamlit_app.py` | Corridor console (vanilla JS, static) and Streamlit dashboard |
+| Delivery | `.github/workflows/`, `render.yaml` | CI, GitHub Pages for the console, Render for the API |
+
+Request path for the console: the browser on GitHub Pages calls the Render-hosted API, which scores cells with the loaded boosters and returns the forecast, interval and SHAP drivers as JSON. The status light in the console shows whether that API is awake.
+
+---
+
+## Quickstart and Commands
+
+```bash
+# 1. Clone & install with ML, API, dashboard, and dev extras
+git clone https://github.com/simply-mihir/traffic-demand-prediction.git
+cd traffic-demand-prediction
+pip install -e ".[boosting,app,api,dev]"
+
+# 2. Launch the live Streamlit telemetry console (uses pre-built app/artifacts/)
+make app
+
+# 3. Launch the FastAPI inference microservice (:8000/docs for OpenAPI UI)
+make api
+
+# 4. Run lint, static type checking, the pytest suite and the console (node) tests
+make lint && make test
+```
+
+| Command | What it does |
+|---------|-------------|
+| `make train` | Run bagged multi-seed GBDT pipeline on `data/*.csv` → `submission.csv` |
+| `make artifacts` | Train point + quantile models, run CQR/Moran/PSI diagnostics → `app/artifacts/` |
+| `make ensemble` | Execute the 5-model Ridge stacked-ensemble notebook |
+| `make app` | Start the interactive Streamlit + PyDeck + TreeSHAP dashboard (`:8501`) |
+| `make api` | Start the FastAPI real-time & batch inference server (`:8000`) |
+| `make benchmark` | Run `p50 / p95 / p99` CPU latency & throughput benchmark |
+| `make test` | Run `pytest` (features, diagnostics, FastAPI, drift monitor, headless UI), the synthetic smoke test and the console `node:test` suite |
+| `make test-js` | Console tests only: pure-function unit tests and page wiring checks (needs Node 18+, no npm packages) |
+| `make loadtest` | Concurrent HTTP load test against a running server (`URL=`, `USERS=`, `REQUESTS=`) |
+| `make reference` | Rebuild the serving-time drift reference profile after retraining |
+| `make lint` | Enforce `ruff check`, `ruff format --check`, and `mypy` |
+| `docker compose up --build` | Run containerized FastAPI (`:8000`) + Streamlit (`:8501`) services |
+
+---
+
+## Live Demos and Consoles
 
 Explore live model inference interactively — every control runs the fitted `SpatioTemporalFeatureBuilder` + LightGBM point & quantile boosters + exact TreeSHAP attributions in real time:
 
@@ -52,7 +153,7 @@ Explore live model inference interactively — every control runs the fitted `Sp
 
 1. **Cell Forecaster & What-If Simulator** — 96-slot (15-min) Plotly forecast trajectory with 80% CQR uncertainty ribbon, roadway upgrade/weather override delta comparison, and live local **TreeSHAP** attribution chart.
 2. **City-Wide 3D Demand Grid** — Interactive **PyDeck** `ColumnLayer` scoring all **1,249 geohashes** simultaneously for any timestamp and weather scenario, paired with bottleneck corridor rankings.
-3. **Validation, Spatial & Drift Diagnostics** — Temporal forward-holdout vs OOF comparison, stacked ensemble Ridge weights, Moran's $I$ residual clustering reduction, and Day 48 → Day 49 PSI/KS regime-shift telemetry.
+3. **Model Reliability** — Forward-holdout vs 5-fold R², raw vs CQR-calibrated coverage, Moran's $I$ residual clustering reduction, and Day 48 → Day 49 PSI/KS regime-shift telemetry in one table.
 
 ### Corridor web console
 
@@ -71,7 +172,7 @@ Cross-links pick sensible defaults: the Streamlit app links to the local console
 
 *(Privacy-safe serving: `app/artifacts/` stores only fitted encoders, compressed trees, and aggregated location metadata — zero raw competition rows are exposed.)*
 
-### FastAPI Microservice & CPU Latency Benchmark
+### FastAPI Service and Benchmarks
 
 Launch locally via `make api` (`uvicorn src.api:app --port 8000`) or `docker compose up --build`:
 
@@ -91,7 +192,7 @@ Measured warm CPU performance (`python src/benchmark.py`):
 | Full city grid (`1,249` geohash cells) | `110.90` | `123.42` | `123.99` | **`~11,262 predictions/sec`** |
 | FastAPI `POST /predict/batch` (250 rows) | `95.71` | `104.32` | `106.23` | **`0.383 ms/row`** end-to-end HTTP |
 
-#### Concurrent HTTP load test (`make loadtest`)
+#### Concurrent HTTP Load Test
 
 `src/loadtest.py` drives a running server with several simulated users over real HTTP (60% `/predict` with TreeSHAP, 30% `/city/snapshot`, 10% `/health`; standard library only). Local run on a laptop, one Uvicorn worker, 0 errors in every run:
 
@@ -103,7 +204,7 @@ Measured warm CPU performance (`python src/benchmark.py`):
 
 Scoring is CPU bound, so latency grows with concurrency while throughput saturates on one core; a single idle request stays near 50 ms. The free Render instance has a fraction of a CPU, so expect slower numbers there. CI runs a small version of this test with a p95 budget.
 
-#### Serving-time drift monitoring (`GET /monitoring/drift`)
+#### Serving-Time Drift Monitoring
 
 `diagnostics.json` already reports drift between two training days. `src/monitoring.py` adds the production side: a bounded in-memory window of the last 2,000 requests (hour, temperature, weather, road type and the predicted demand; no geohash, IP or user data, nothing written to disk) is compared with a reference profile built from the training data (`make reference`, `app/artifacts/serving_reference.json`, 1 KB) using the Population Stability Index. The endpoint returns a PSI and a `stable` / `moderate_shift` / `significant_regime_shift` status per feature once at least 50 requests are in the window. Shifted inputs, such as a heat wave or an all-snow day, are flagged in the unit tests. Because the window resets when the free instance sleeps, treat it as a live indicator, not a long-term record.
 
@@ -145,10 +246,10 @@ Scoring is CPU bound, so latency grows with concurrency while throughput saturat
 
 ---
 
-## Methodology & Statistical Rigor
+## Methodology and Statistical Rigor
 
-### 1 · Stateful Zero-Leakage Feature Engineering (`src/feature_engineering.py`)
-`SpatioTemporalFeatureBuilder` constructs **42 features** across five groups with strict fold isolation during `fit_transform` (verified by property tests in `tests/test_features.py`):
+### Feature Engineering
+`SpatioTemporalFeatureBuilder` (`src/feature_engineering.py`) constructs **42 features** across five groups with strict fold isolation during `fit_transform` (verified by property tests in `tests/test_features.py`):
 
 - **Spatial** — Custom base-32 geohash decoder (`gh_lat`, `gh_lon`), hierarchical prefixes (`gh_pre4`, `gh_pre5`), fitted integer vocabularies, and **K-means geo-clusters (`k=30`)**.
 - **Temporal** — Minutes-of-day (`mod`), `hour`, `minute`, **cyclical sin/cos** encodings (`mod_sin/cos`, `hour_sin/cos`), `day`, and `day_of_week`.
@@ -160,8 +261,8 @@ Scoring is CPU bound, so latency grows with concurrency while throughput saturat
 <img src="assets/feature_importance.svg" alt="Feature importances" width="80%"/>
 </div>
 
-### 2 · Models, Uncertainty & Spatial Diagnostics (`src/solution.py`, `src/diagnostics.py`)
-- **Single-command GBDT pipeline (`src/solution.py`)** — Bagged 3-seed × 5-fold ensemble in `log1p` space with validation early stopping and automatic backend cascade (`LightGBM → XGBoost → CatBoost → HistGradientBoosting`).
+### Models, Uncertainty and Spatial Diagnostics
+- **Single-command GBDT pipeline** (`src/solution.py`) — Bagged 3-seed × 5-fold ensemble in `log1p` space with validation early stopping and automatic backend cascade (`LightGBM → XGBoost → CatBoost → HistGradientBoosting`).
 - **5-model stacked ensemble (`notebooks/02_stacked_ensemble.ipynb`)** — Out-of-fold predictions from LightGBM, XGBoost, CatBoost, HistGradientBoosting, and ExtraTrees blended by a non-negative Ridge meta-learner (**`97.85`** competition accuracy).
 - **Conformalized Quantile Regression (`ConformalQuantileCalibrator`)** — Calibrates LightGBM `α=0.10` and `α=0.90` quantile regressors on a temporal forward calibration split (`Day 49 00:00–01:00`), achieving **`83.8%` empirical holdout coverage** (`Day 49 01:15–02:00`) vs `70.1%` uncalibrated.
 - **Spatial residual & drift verification** — Global **Moran's $I$** over the `k=6` spatial graph drops from `0.4302` (`z=24.3`) on a non-spatial temporal baseline to `0.1320` (**`-69.3%`** spatial error clustering). Matched night-window **PSI** and **two-sample KS** tests monitor Day 48 → Day 49 regime shifts.
@@ -207,38 +308,40 @@ See [docs/APPROACH.md](docs/APPROACH.md) for the complete mathematical write-up,
 
 ---
 
-## Quickstart & Commands
+## Testing and CI
 
-```bash
-# 1. Clone & install with ML, API, dashboard, and dev extras
-git clone https://github.com/simply-mihir/traffic-demand-prediction.git
-cd traffic-demand-prediction
-pip install -e ".[boosting,app,api,dev]"
+| Suite | Count | What it checks |
+|---|---:|---|
+| `pytest` | 24 | Zero-leakage features and train-serve parity, CQR coverage, Moran's $I$ and PSI maths, API contract and validation, serving drift monitor, headless Streamlit what-if |
+| `node:test` (`tests/js/`) | 15 | Console logic (colour scale, congestion tiers, quantiles, shareable links, impact maths) and page wiring (ids exist and are unique, scripts load in order) |
+| Synthetic smoke test | 1 | Trains end to end on generated data and validates the submission file |
+| HTTP load test | CI gate | Starts the API and checks error rate and a p95 budget |
 
-# 2. Launch the live Streamlit telemetry console (uses pre-built app/artifacts/)
-make app
+GitHub Actions runs `ruff`, `ruff format --check`, `mypy` and all of the above on every push. A separate workflow deploys the console to GitHub Pages when `web/` changes, and another redeploys the Render API only when backend paths change.
 
-# 3. Launch the FastAPI inference microservice (:8000/docs for OpenAPI UI)
-make api
+---
 
-# 4. Run lint, static type checking, the pytest suite and the console (node) tests
-make lint && make test
-```
+## Deployment
 
-| Command | What it does |
-|---------|-------------|
-| `make train` | Run bagged multi-seed GBDT pipeline on `data/*.csv` → `submission.csv` |
-| `make artifacts` | Train point + quantile models, run CQR/Moran/PSI diagnostics → `app/artifacts/` |
-| `make ensemble` | Execute the 5-model Ridge stacked-ensemble notebook |
-| `make app` | Start the interactive Streamlit + PyDeck + TreeSHAP dashboard (`:8501`) |
-| `make api` | Start the FastAPI real-time & batch inference server (`:8000`) |
-| `make benchmark` | Run `p50 / p95 / p99` CPU latency & throughput benchmark |
-| `make test` | Run `pytest` (features, diagnostics, FastAPI, drift monitor, headless UI), the synthetic smoke test and the console `node:test` suite |
-| `make test-js` | Console tests only: pure-function unit tests and page wiring checks (needs Node 18+, no npm packages) |
-| `make loadtest` | Concurrent HTTP load test against a running server (`URL=`, `USERS=`, `REQUESTS=`) |
-| `make reference` | Rebuild the serving-time drift reference profile after retraining |
-| `make lint` | Enforce `ruff check`, `ruff format --check`, and `mypy` |
-| `docker compose up --build` | Run containerized FastAPI (`:8000`) + Streamlit (`:8501`) services |
+| Piece | Host | Notes |
+|---|---|---|
+| Corridor console | GitHub Pages | Static; set `window.CORRIDOR_API` in `web/config.js` |
+| FastAPI service | Render free plan (Docker) | `render.yaml`, health check on `/health`; sleeps after about 15 idle minutes, the console shows a status light and retries |
+| Streamlit dashboard | Streamlit Cloud, HuggingFace Spaces | Reads the same `app/artifacts/` |
+| Local | `make api`, `make app`, `docker compose up` | Console served by the API at `/console/` |
+
+See [deploy/render/README.md](deploy/render/README.md) for the Render steps.
+
+---
+
+## Limitations and Next Steps
+
+- **Honest generalisation gap.** 5-fold OOF R² is `0.965`, but the forward holdout (train on earlier time, predict later) is `0.80`. Random folds leak neighbouring time slots, so use the forward number for expectations about future days.
+- **Two days of history.** The data covers Day 48 and the first hours of Day 49, so weekly seasonality and holidays are not learned.
+- **Regime shift.** Night demand rose `1.56×` from Day 48 to Day 49 (PSI `0.105`, moderate). The night-window calibration helps but is estimated from about two hours.
+- **Interval coverage.** CQR reaches `83.8%` against an 80% target on one forward window; it is a finite-sample check, not a guarantee for every cell.
+- **Free-tier serving.** One slow CPU and cold starts; the load test shows latency growing under concurrency.
+- **Ideas.** Add more days of history, weekly features, per-cluster conformal calibration, and persistent drift logging.
 
 ---
 
@@ -257,7 +360,9 @@ traffic-demand-prediction/
 ├── CONTRIBUTING.md                 # Contribution & testing guide
 ├── .pre-commit-config.yaml         # Automated formatting & large-file guard
 ├── .github/
-│   ├── workflows/ci.yml            # GitHub Actions: ruff + mypy + pytest + node tests + smoke + load test
+│   ├── workflows/ci.yml            # ruff + mypy + pytest + node tests + smoke + load test
+│   ├── workflows/pages.yml         # Publishes web/ to GitHub Pages
+│   ├── workflows/render-deploy.yml # Redeploys the Render API on backend changes
 │   └── ISSUE_TEMPLATE/
 ├── src/
 │   ├── __init__.py
@@ -271,6 +376,9 @@ traffic-demand-prediction/
 │   ├── loadtest.py                 # Concurrent HTTP load test (stdlib only)
 │   ├── monitoring.py               # Serving-time PSI drift monitor
 │   └── build_reference.py          # Builds app/artifacts/serving_reference.json
+├── web/                            # Corridor console: index.html, app.js, lib.js, styles.css, config.js
+├── deploy/render/                  # Render Dockerfile and deployment notes
+├── render.yaml                     # Render blueprint for the API
 ├── app/
 │   ├── streamlit_app.py            # Live ML + 3D PyDeck + Plotly + TreeSHAP telemetry console
 │   ├── artifacts/                  # Privacy-safe compressed boosters, encoders & diagnostics
