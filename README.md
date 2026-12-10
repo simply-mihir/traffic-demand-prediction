@@ -13,13 +13,12 @@
 [![CI](https://github.com/simply-mihir/traffic-demand-prediction/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/simply-mihir/traffic-demand-prediction/actions/workflows/ci.yml)
 [![Docker](https://img.shields.io/badge/Docker-Compose%20ready-2496ED?logo=docker&logoColor=white)](docker-compose.yml)
 [![Demo](https://img.shields.io/badge/Live_Demo-Streamlit-FF4B4B?logo=streamlit&logoColor=white)](https://traffic-demand-prediction-simply-mihir.streamlit.app/)
-[![Demo](https://img.shields.io/badge/Live_Demo-HuggingFace_Spaces-FFD21E?logo=huggingface&logoColor=black)](https://simply-mihir-traffic-demand-prediction.hf.space)
 [![Console](https://img.shields.io/badge/Live_Console-GitHub_Pages-181717?logo=github&logoColor=white)](https://simply-mihir.github.io/traffic-demand-prediction/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 *End-to-end urban travel-demand forecasting combining a 5-model stacked GBDT ensemble, finite-sample Conformalized Quantile Regression (80% CQR intervals), exact TreeSHAP attributions, Moran's I spatial diagnostics, a FastAPI microservice, and a 3D geospatial telemetry console.*
 
-**[Live web console](https://simply-mihir.github.io/traffic-demand-prediction/)** · **[Streamlit dashboard](https://traffic-demand-prediction-simply-mihir.streamlit.app/)** · **[HuggingFace Space](https://simply-mihir-traffic-demand-prediction.hf.space)** · **[API docs](https://traffic-demand-api-15py.onrender.com/docs)** · **[Demo videos](#demo-videos)**
+**[Live web console](https://simply-mihir.github.io/traffic-demand-prediction/)** · **[Streamlit dashboard](https://traffic-demand-prediction-simply-mihir.streamlit.app/)** · **[API docs](https://traffic-demand-api-15py.onrender.com/docs)** · **[Demo videos](#demo-videos)**
 
 </div>
 
@@ -175,7 +174,7 @@ make lint && make test
 | Interface | Link | Notes |
 |---|---|---|
 | Corridor web console | [https://simply-mihir.github.io/traffic-demand-prediction/](https://simply-mihir.github.io/traffic-demand-prediction/) | Static front end on GitHub Pages, calls the hosted API |
-| Streamlit dashboard | [Streamlit Cloud](https://traffic-demand-prediction-simply-mihir.streamlit.app/) · [HuggingFace Spaces](https://simply-mihir-traffic-demand-prediction.hf.space) | Runs the models in process |
+| Streamlit dashboard | [Streamlit Cloud](https://traffic-demand-prediction-simply-mihir.streamlit.app/) | Runs the models in process |
 | REST API | [https://traffic-demand-api-15py.onrender.com/docs](https://traffic-demand-api-15py.onrender.com/docs) | Interactive OpenAPI docs; the free instance may need up to a minute to wake |
 
 ### Demo Videos
@@ -392,7 +391,7 @@ GitHub Actions runs `ruff`, `ruff format --check`, `mypy` and all of the above o
 |---|---|---|
 | Corridor console | GitHub Pages | Static; set `window.CORRIDOR_API` in `web/config.js` |
 | FastAPI service | Render free plan (Docker) | `render.yaml`, health check on `/health`; sleeps after about 15 idle minutes, the console shows a status light and retries |
-| Streamlit dashboard | Streamlit Cloud, HuggingFace Spaces | Reads the same `app/artifacts/` |
+| Streamlit dashboard | Streamlit Cloud | Reads the same `app/artifacts/` |
 | Local | `make api`, `make app`, `docker compose up` | Console served by the API at `/console/` |
 
 See [deploy/render/README.md](deploy/render/README.md) for the Render steps.
