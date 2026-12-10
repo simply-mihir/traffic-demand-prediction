@@ -8,7 +8,7 @@
 [![scikit-learn](https://img.shields.io/badge/scikit--learn-pipeline-F7931E?logo=scikitlearn&logoColor=white)](https://scikit-learn.org/)
 [![LightGBM](https://img.shields.io/badge/LightGBM-CQR%20%2B%20TreeSHAP-9ACD32)](https://lightgbm.readthedocs.io/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-REST%20microservice-009688?logo=fastapi&logoColor=white)](src/api.py)
-[![Pytest](https://img.shields.io/badge/pytest-24%20passing-0A9EDC?logo=pytest&logoColor=white)](tests/)
+[![Pytest](https://img.shields.io/badge/pytest-31%20passing-0A9EDC?logo=pytest&logoColor=white)](tests/)
 [![Console tests](https://img.shields.io/badge/node%3Atest-15%20passing-5FA04E?logo=nodedotjs&logoColor=white)](tests/js/)
 [![CI](https://github.com/simply-mihir/traffic-demand-prediction/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/simply-mihir/traffic-demand-prediction/actions/workflows/ci.yml)
 [![Docker](https://img.shields.io/badge/Docker-Compose%20ready-2496ED?logo=docker&logoColor=white)](docker-compose.yml)
@@ -63,7 +63,7 @@
 | **Explainability** | Exact TreeSHAP drivers for every prediction, shown in both front ends |
 | **Serving** | Typed FastAPI service, about `50 ms` per scored cell with SHAP, `0.383 ms/row` in batch, live drift monitor |
 | **Front ends** | A static JavaScript console on GitHub Pages and a Streamlit dashboard with a 3D city map |
-| **Quality** | 39 automated tests (24 `pytest`, 15 `node:test`), `ruff`, `mypy`, CI on every push, an HTTP load test in CI |
+| **Quality** | 46 automated tests (31 `pytest`, 15 `node:test`), `ruff`, `mypy`, CI on every push, an HTTP load test in CI |
 | **Delivery** | GitHub Actions to GitHub Pages and Render, Docker, `make` targets for every workflow |
 
 ### What this project demonstrates
@@ -227,7 +227,7 @@ Launch locally via `make api` (`uvicorn src.api:app --port 8000`) or `docker com
 |---|---|---|
 | `/health` | GET, HEAD | Liveness check and model version |
 | `/predict` | POST | One cell and time slot: demand, 80% interval, congestion tier, optional TreeSHAP drivers |
-| `/predict/batch` | POST | Many rows in one call, vectorized |
+| `/predict/batch` | POST | Up to 500 rows in one call, vectorized |
 | `/locations/{geohash}/trajectory` | GET | The full 96-slot day for one cell, with interval band |
 | `/city/snapshot` | GET | All 1,249 cells for one slot and scenario, with optional `road_override` what-if |
 | `/diagnostics` | GET | Validation, calibration, Moran's $I$ and drift figures from training |
@@ -253,6 +253,10 @@ Measured warm CPU performance (`python src/benchmark.py`):
 | Full city grid (`1,249` geohash cells) | `110.90` | `123.42` | `123.99` | **`~11,262 predictions/sec`** |
 | FastAPI `POST /predict/batch` (250 rows) | `95.71` | `104.32` | `106.23` | **`0.383 ms/row`** end-to-end HTTP |
 
+#### Rate Limiting
+
+The API has no login, so each client address gets a token bucket (`src/ratelimit.py`): a burst of 100 tokens refilled at 240 per minute. Calls cost 1 token, `/city/snapshot` costs 2 and `/predict/batch` costs 10, and batches are capped at 500 rows. Over the limit the API answers `429` with a `Retry-After` header and CORS headers, and the console backs off and retries on its own. `/health`, `/config`, `/docs` and the static console are exempt. Tune with `RATE_LIMIT_PER_MIN` and `RATE_LIMIT_BURST`; `RATE_LIMIT_PER_MIN=0` turns it off (use that for load tests). The state is in memory and keyed by a short hash of the address, so nothing identifying is stored.
+
 #### Concurrent HTTP Load Test
 
 `src/loadtest.py` drives a running server with several simulated users over real HTTP (60% `/predict` with TreeSHAP, 30% `/city/snapshot`, 10% `/health`; standard library only). Local run on a laptop, one Uvicorn worker, 0 errors in every run:
@@ -263,7 +267,7 @@ Measured warm CPU performance (`python src/benchmark.py`):
 | 10 | 400 | `25.7` req/s | `479` / `638` | `61` / `879` |
 | 30 | 600 | `43.0` req/s | `875` / `1173` | `375` / `526` |
 
-Scoring is CPU bound, so latency grows with concurrency while throughput saturates on one core; a single idle request stays near 50 ms. The free Render instance has a fraction of a CPU, so expect slower numbers there. CI runs a small version of this test with a p95 budget.
+These runs used `RATE_LIMIT_PER_MIN=0`, because a load test from one address would otherwise hit the rate limit below. Scoring is CPU bound, so latency grows with concurrency while throughput saturates on one core; a single idle request stays near 50 ms. The free Render instance has a fraction of a CPU, so expect slower numbers there. CI runs a small version of this test with a p95 budget.
 
 #### Serving-Time Drift Monitoring
 
@@ -373,7 +377,7 @@ See [docs/APPROACH.md](docs/APPROACH.md) for the complete mathematical write-up,
 
 | Suite | Count | What it checks |
 |---|---:|---|
-| `pytest` | 24 | Zero-leakage features and train-serve parity, CQR coverage, Moran's $I$ and PSI maths, API contract and validation, serving drift monitor, headless Streamlit what-if |
+| `pytest` | 31 | Zero-leakage features and train-serve parity, CQR coverage, Moran's $I$ and PSI maths, API contract and validation, serving drift monitor, rate limiting and batch cap, headless Streamlit what-if |
 | `node:test` (`tests/js/`) | 15 | Console logic (colour scale, congestion tiers, quantiles, shareable links, impact maths) and page wiring (ids exist and are unique, scripts load in order) |
 | Synthetic smoke test | 1 | Trains end to end on generated data and validates the submission file |
 | HTTP load test | CI gate | Starts the API and checks error rate and a p95 budget |
@@ -396,6 +400,7 @@ See [deploy/render/README.md](deploy/render/README.md) for the Render steps.
 | Setting | Where | Purpose |
 |---|---|---|
 | `CORS_ORIGINS` | API | Extra origins allowed to call the API |
+| `RATE_LIMIT_PER_MIN`, `RATE_LIMIT_BURST` | API | Per-client rate limit (default 240 per minute, burst 100; `0` disables) |
 | `STREAMLIT_URL` | API | Where the console links the Streamlit dashboard |
 | `WEB_CONSOLE_URL` | Streamlit app | Where the dashboard links the console |
 | `window.CORRIDOR_API` | `web/config.js` | API the static console calls (or open with `?api=`) |
@@ -443,6 +448,7 @@ traffic-demand-prediction/
 │   ├── benchmark.py                # p50/p95/p99 latency & throughput benchmark
 │   ├── loadtest.py                 # Concurrent HTTP load test (stdlib only)
 │   ├── monitoring.py               # Serving-time PSI drift monitor
+│   ├── ratelimit.py                # Per-client token-bucket rate limiter
 │   └── build_reference.py          # Builds app/artifacts/serving_reference.json
 ├── web/                            # Corridor console: index.html, app.js, lib.js, styles.css, config.js
 ├── deploy/render/                  # Render Dockerfile and deployment notes
@@ -457,6 +463,7 @@ traffic-demand-prediction/
 │   ├── test_api.py                 # FastAPI TestClient contract & 422 validation tests
 │   ├── test_streamlit_app.py       # Headless Streamlit AppTest What-If interaction test
 │   ├── test_monitoring.py          # PSI maths, bounded window, drift flags, API endpoint
+│   ├── test_ratelimit.py           # Token bucket, 429 + Retry-After, batch cap
 │   ├── js/                         # Console tests (node:test): lib.test.js, structure.test.js
 │   ├── make_synth_and_check.py     # Isolated end-to-end synthetic training smoke test
 │   └── validate_data.py            # Input CSV schema validator

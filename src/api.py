@@ -4,7 +4,7 @@ Endpoints:
 - ``GET  /health``                         Service & model readiness metadata
 - ``GET  /diagnostics``                    Validation, CQR, Moran's I, and PSI/KS drift telemetry
 - ``POST /predict``                        Single-query point + 80% CQR interval + TreeSHAP drivers
-- ``POST /predict/batch``                  Vectorized batch inference (up to 2,000 rows)
+- ``POST /predict/batch``                  Vectorized batch inference (up to 500 rows)
 - ``GET  /locations/{geohash}/trajectory`` 96-slot (15-min) 24-hour demand curve
 - ``GET  /city/snapshot``                  All-cell demand scoring for one time slot and weather
 - ``GET  /config``                         Cross-links between the web console and the Streamlit app
@@ -14,18 +14,21 @@ Endpoints:
 from __future__ import annotations
 
 import os
+from collections.abc import Awaitable, Callable
 from functools import lru_cache
 from pathlib import Path as FsPath
 from typing import Any, Literal
 
 import pandas as pd
-from fastapi import FastAPI, HTTPException, Path, Query
+from fastapi import FastAPI, HTTPException, Path, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
 from src.inference import TrafficDemandPredictor, classify_intensity
 from src.monitoring import RequestMonitor, load_reference
+from src.ratelimit import client_key, cost_for, limiter_from_env
 
 _VALID_B32 = set("0123456789bcdefghjkmnpqrstuvwxyz")
 
@@ -89,7 +92,7 @@ class DemandPrediction(BaseModel):
 
 
 class BatchDemandRequest(BaseModel):
-    items: list[DemandQuery] = Field(..., min_length=1, max_length=2000)
+    items: list[DemandQuery] = Field(..., min_length=1, max_length=500)
 
 
 class BatchPredictionItem(BaseModel):
@@ -126,6 +129,32 @@ app = FastAPI(
     ),
     version="5.0.0",
 )
+
+
+# Per-client token bucket so one caller cannot starve the single CPU of a free instance.
+# Added before the CORS middleware so that the 429 reply also carries CORS headers.
+rate_limiter = limiter_from_env()
+
+
+@app.middleware("http")
+async def rate_limit(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    cost = cost_for(request.url.path)
+    if request.method in ("OPTIONS", "HEAD") or cost == 0:
+        return await call_next(request)
+    key = client_key(
+        request.headers.get("x-forwarded-for"), request.client.host if request.client else None
+    )
+    allowed, wait = rate_limiter.allow(key, cost)
+    if not allowed:
+        retry = max(1, int(wait) + 1)
+        return JSONResponse(
+            status_code=429,
+            content={"detail": f"Too many requests. Retry in about {retry} s."},
+            headers={"Retry-After": str(retry)},
+        )
+    return await call_next(request)
 
 
 # The console may be hosted on GitHub Pages while the API runs elsewhere. The API is

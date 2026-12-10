@@ -4,6 +4,7 @@ All notable iterations of this project.
 
 ## Unreleased
 
+- **API protection:** per-client token-bucket rate limit (`src/ratelimit.py`, `429` with `Retry-After`, exempt health and docs) and a lower `/predict/batch` cap of 500 rows.
 - **Console tests:** pure helpers moved to `web/lib.js` and covered by 15 zero-dependency `node:test` cases (colour ramp, tiers, quantiles, shareable-link parsing, impact maths) plus structure checks that every element id the script uses exists, ids are unique and house style holds. A pytest case keeps the console's congestion cut points in step with `classify_intensity()`.
 - **Load testing:** `src/loadtest.py`, a concurrent HTTP load test (p50/p95/p99, throughput, error rate, optional p95 budget), also run as a small gate in CI.
 - **Drift monitoring:** `src/monitoring.py` and `GET /monitoring/drift` compare recent serving requests with the training distribution using PSI; reference built by `src/build_reference.py`.

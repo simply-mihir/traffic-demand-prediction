@@ -52,7 +52,7 @@ jobs:
 
       - name: HTTP load test against a local server
         run: |
-          uvicorn src.api:app --port 8000 &
+          RATE_LIMIT_PER_MIN=0 uvicorn src.api:app --port 8000 &
           for i in $(seq 1 30); do curl -fs http://127.0.0.1:8000/health >/dev/null && break; sleep 1; done
           python src/loadtest.py --url http://127.0.0.1:8000 --users 5 --requests 120 --p95-budget-ms 5000
           kill %1
