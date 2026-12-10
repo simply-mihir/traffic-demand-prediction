@@ -8,7 +8,7 @@
 [![scikit-learn](https://img.shields.io/badge/scikit--learn-pipeline-F7931E?logo=scikitlearn&logoColor=white)](https://scikit-learn.org/)
 [![LightGBM](https://img.shields.io/badge/LightGBM-CQR%20%2B%20TreeSHAP-9ACD32)](https://lightgbm.readthedocs.io/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-REST%20microservice-009688?logo=fastapi&logoColor=white)](src/api.py)
-[![Pytest](https://img.shields.io/badge/pytest-33%20passing-0A9EDC?logo=pytest&logoColor=white)](tests/)
+[![Pytest](https://img.shields.io/badge/pytest-35%20passing-0A9EDC?logo=pytest&logoColor=white)](tests/)
 [![Console tests](https://img.shields.io/badge/node%3Atest-17%20passing-5FA04E?logo=nodedotjs&logoColor=white)](tests/js/)
 [![CI](https://github.com/simply-mihir/traffic-demand-prediction/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/simply-mihir/traffic-demand-prediction/actions/workflows/ci.yml)
 [![Docker](https://img.shields.io/badge/Docker-Compose%20ready-2496ED?logo=docker&logoColor=white)](docker-compose.yml)
@@ -42,7 +42,7 @@
   - [Models, Uncertainty and Spatial Diagnostics](#models-uncertainty-and-spatial-diagnostics)
 - [Results](#results)
   - [Feature ablation](#feature-ablation)
-  - [Model comparison & error diversity](#model-comparison--error-diversity)
+  - [Model comparison and stacking gain](#model-comparison-and-stacking-gain)
   - [Error analysis](#error-analysis)
 - [Testing and CI](#testing-and-ci)
 - [Deployment](#deployment)
@@ -62,7 +62,7 @@
 | **Explainability** | Exact TreeSHAP drivers for every prediction, shown in both front ends |
 | **Serving** | Typed FastAPI service, about `36 ms` per scored cell with SHAP in process (`47 ms` over HTTP), `0.363 ms/row` in batch, live drift monitor |
 | **Front ends** | A static JavaScript console on GitHub Pages and a Streamlit dashboard with a 3D city map |
-| **Quality** | 50 automated tests (33 `pytest`, 17 `node:test`), `ruff`, `mypy`, CI on every push, an HTTP load test in CI |
+| **Quality** | 52 automated tests (35 `pytest`, 17 `node:test`), `ruff`, `mypy`, CI on every push, an HTTP load test in CI |
 | **Delivery** | GitHub Actions to GitHub Pages and Render, Docker, `make` targets for every workflow |
 
 ### What this project demonstrates
@@ -326,6 +326,8 @@ These runs used `RATE_LIMIT_PER_MIN=0`, because a load test from one address wou
 <img src="assets/feature_importance.svg" alt="Feature importances" width="80%"/>
 </div>
 
+<p align="center"><i>Generated from the production model's global TreeSHAP values (python src/make_importance_figure.py), the same numbers the dashboard shows.</i></p>
+
 ### Models, Uncertainty and Spatial Diagnostics
 - **Single-command GBDT pipeline** (`src/solution.py`) — Bagged 3-seed × 5-fold ensemble in `log1p` space with validation early stopping and automatic backend cascade (`LightGBM → XGBoost → CatBoost → HistGradientBoosting`).
 - **5-model stacked ensemble (`notebooks/02_stacked_ensemble.ipynb`)** — Out-of-fold predictions from LightGBM, XGBoost, CatBoost, HistGradientBoosting, and ExtraTrees blended by a non-negative Ridge meta-learner (**`97.85`** competition accuracy).
@@ -335,6 +337,8 @@ These runs used `RATE_LIMIT_PER_MIN=0`, because a load test from one address wou
 ---
 
 ## Results
+
+> **How to read these numbers.** The forward-holdout, 5-fold, coverage, Moran's $I$ and drift figures come from `app/artifacts/diagnostics.json`; re-running `make artifacts` from scratch reproduced every one of them exactly, and the persistence baseline is reproduced by `src/baseline.py`. The stacked-ensemble block in that file is a recorded constant from notebook 02, whose saved output shows the same per-model and stack out-of-fold scores. The charts further down (ablation, model comparison, correlation and error analysis) are saved outputs of the notebooks in `notebooks/`, not regenerated on every commit; the ablation and model-comparison charts match the outputs saved in those notebooks value for value. The feature-importance chart is generated from `diagnostics.json` by `src/make_importance_figure.py`. The `97.85` leaderboard score uses hidden labels and cannot be reproduced from this repository.
 
 <div align="center">
 <img src="assets/results.svg" alt="Results by approach" width="90%"/>
@@ -353,7 +357,9 @@ These runs used `RATE_LIMIT_PER_MIN=0`, because a load test from one address wou
 <img src="assets/ablation.png" alt="Ablation study" width="80%"/>
 </div>
 
-### Model comparison & error diversity
+<p align="center"><i>Notebook 05: HistGradientBoosting on cumulative feature groups with random 5-fold CV. It uses 15 of the 42 features, so its final 94.7 sits below the production 96.5 by design. The geohash code and context attributes give the largest gains; target encodings add a further 0.09 R² in total (0.853 to 0.947) and cyclical time adds nothing on its own.</i></p>
+
+### Model comparison and stacking gain
 
 <div align="center">
 <img src="assets/model_comparison.png" alt="Model comparison" width="80%"/>
@@ -363,11 +369,15 @@ These runs used `RATE_LIMIT_PER_MIN=0`, because a load test from one address wou
 <img src="assets/model_correlation.png" alt="Prediction correlation" width="55%"/>
 </div>
 
+<p align="center"><i>Notebook 07, random 5-fold out-of-fold scores (100 × R²). The five model families are 0.997 to 1.000 correlated, so they make nearly the same errors and stacking adds little: 97.08 for the stack against 97.04 for the best single model (CatBoost), a gain of 0.04 points.</i></p>
+
 ### Error analysis
 
 <div align="center">
 <img src="assets/error_by_hour.png" alt="Error by hour" width="80%"/>
 </div>
+
+<p align="center"><i>Notebook 04 deliberately uses a simple baseline (HistGradientBoosting on 9 basic features, out-of-fold R² 0.752, MAE 0.0468) to show where error concentrates by hour. It is not the production model, whose out-of-fold MAE is 0.0178.</i></p>
 
 See [docs/APPROACH.md](docs/APPROACH.md) for the complete mathematical write-up, conformal calibration details, Moran's $I$ formulation, and MLOps drift analysis.
 
@@ -377,7 +387,7 @@ See [docs/APPROACH.md](docs/APPROACH.md) for the complete mathematical write-up,
 
 | Suite | Count | What it checks |
 |---|---:|---|
-| `pytest` | 33 | Zero-leakage features and train-serve parity, CQR coverage, Moran's $I$ and PSI maths, API contract and validation, serving drift monitor, rate limiting and batch cap, headless Streamlit what-if |
+| `pytest` | 35 | Zero-leakage features and train-serve parity, CQR coverage, Moran's $I$ and PSI maths, API contract and validation, serving drift monitor, rate limiting and batch cap, headless Streamlit what-if |
 | `node:test` (`tests/js/`) | 17 | Console logic (colour scale, congestion tiers, quantiles, shareable links, impact maths) and page wiring (ids exist and are unique, scripts load in order) |
 | Synthetic smoke test | 1 | Trains end to end on generated data and validates the submission file |
 | HTTP load test | CI gate | Starts the API and checks error rate and a p95 budget |
@@ -447,6 +457,7 @@ traffic-demand-prediction/
 │   ├── api.py                      # Typed FastAPI REST microservice
 │   ├── benchmark.py                # p50/p95/p99 latency & throughput benchmark
 │   ├── baseline.py                 # Persistence baseline for the forward holdout
+│   ├── make_importance_figure.py   # Draws assets/feature_importance.svg from TreeSHAP values
 │   ├── loadtest.py                 # Concurrent HTTP load test (stdlib only)
 │   ├── monitoring.py               # Serving-time PSI drift monitor
 │   ├── ratelimit.py                # Per-client token-bucket rate limiter
@@ -466,6 +477,7 @@ traffic-demand-prediction/
 │   ├── test_monitoring.py          # PSI maths, bounded window, drift flags, API endpoint
 │   ├── conftest.py                 # Resets the rate limiter between tests
 │   ├── test_baseline.py            # Persistence baseline maths
+│   ├── test_importance_figure.py   # Importance chart matches diagnostics.json
 │   ├── test_ratelimit.py           # Token bucket, 429 + Retry-After, batch cap
 │   ├── js/                         # Console tests (node:test): lib.test.js, structure.test.js
 │   ├── make_synth_and_check.py     # Isolated end-to-end synthetic training smoke test
